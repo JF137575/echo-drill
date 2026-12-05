@@ -94,6 +94,7 @@ let db: LocalDatabase;
 let settingsStore: SettingsStore;
 let ttsManager: TTSManager;
 let synthesisEngine: SynthesisEngine;
+const appIconPath = path.join(__dirname, '..', process.env.VITE_DEV_SERVER_URL ? 'public' : 'dist', 'echo-drill.png');
 
 async function createWindow() {
   mainWindow = new BrowserWindow({
@@ -101,6 +102,7 @@ async function createWindow() {
     height: 780,
     minWidth: 900,
     minHeight: 620,
+    icon: appIconPath,
     backgroundColor: '#0D0E11',
     autoHideMenuBar: true,
     frame: false,
@@ -283,6 +285,7 @@ function registerIpcHandlers() {
 }
 
 app.whenReady().then(async () => {
+  app.dock?.setIcon(appIconPath);
   settingsStore = new SettingsStore();
   const s = settingsStore.get();
   if (s.llm.provider === 'ollama') {

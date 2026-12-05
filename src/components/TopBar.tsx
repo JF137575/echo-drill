@@ -52,11 +52,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {/* Left: Brand + Mode Switcher */}
         <div className="flex items-center gap-2 sm:gap-4">
           <div className="flex items-center gap-2 pr-1">
-            <div className="w-6.5 h-6.5 rounded-md bg-[#14161B] border border-white/[0.08] flex items-center justify-center gap-[2px]">
-              <span className="w-[2px] h-1.5 bg-zinc-500 rounded-full" />
-              <span className="w-[2px] h-3 bg-emerald-400 rounded-full" />
-              <span className="w-[2px] h-2 bg-zinc-300 rounded-full" />
-            </div>
+            <img src="./echo-drill.svg" alt="" className="-m-0.5 size-7.5 shrink-0" />
             <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 md:inline">
               EchoDrill
             </span>

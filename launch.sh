@@ -7,9 +7,9 @@ if [[ ! -d node_modules ]]; then
   npm ci
 fi
 
-if [[ ! -f dist/index.html || ! -f dist-electron/main.js ||
+if [[ ! -f dist/index.html || ! -f dist/echo-drill.png || ! -f dist-electron/main.js ||
       ! -f dist-electron/preload.js || ! -f dist-electron/tts/kokoroWorker.py ]] ||
-   [[ -n "$(find src electron index.html package.json package-lock.json tsconfig.json tsconfig.node.json vite.config.ts \
+   [[ -n "$(find src electron public index.html package.json package-lock.json tsconfig.json tsconfig.node.json vite.config.ts \
       -newer dist/index.html -print -quit)" ]]; then
   npm run build
 fi
