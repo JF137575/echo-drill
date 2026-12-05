@@ -74,7 +74,7 @@ jobs:
         run: npm install --no-save electron-builder@^26
 
       - name: Build and package (${{ matrix.platform }})
-        run: ${{ matrix.script }}
+        run: ${{ matrix.script }} -- --publish never
 
       - name: Upload release assets
         shell: bash
