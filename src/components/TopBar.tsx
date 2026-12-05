@@ -16,6 +16,7 @@ export type AppMode = 'reading' | 'synthesis' | 'exam';
 interface TopBarProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
+  onModeDoubleClick: (mode: AppMode) => void;
   onOpenBank: () => void;
   onOpenSettings: () => void;
   weaknessCount: number;
@@ -26,6 +27,7 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   mode,
   onModeChange,
+  onModeDoubleClick,
   onOpenBank,
   onOpenSettings,
   weaknessCount,
@@ -64,6 +66,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onModeChange('reading')}
+              onDoubleClick={() => onModeDoubleClick('reading')}
+              title="双击回到读句初始界面（保留原输入）"
               className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
                 mode === 'reading'
                   ? 'bg-[#21242D] text-zinc-100'
@@ -76,6 +80,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onModeChange('synthesis')}
+              onDoubleClick={() => onModeDoubleClick('synthesis')}
+              title="双击回到造句初始配置界面"
               className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
                 mode === 'synthesis'
                   ? 'bg-[#21242D] text-zinc-100'
@@ -88,6 +94,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onModeChange('exam')}
+              onDoubleClick={() => onModeDoubleClick('exam')}
+              title="双击回到实战初始界面（保留原输入）"
               className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
                 mode === 'exam'
                   ? 'bg-[#21242D] text-zinc-100'

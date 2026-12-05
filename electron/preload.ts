@@ -55,7 +55,8 @@ const api = {
     clear: () => ipcRenderer.invoke('synthesis:clear'),
   },
   exam: {
-    setGlobalRewind: (enabled: boolean) => ipcRenderer.invoke('exam:setGlobalRewind', enabled),
+    setGlobalRewind: (enabled: boolean, rewindCode?: string, replayCode?: string) =>
+      ipcRenderer.invoke('exam:setGlobalRewind', enabled, rewindCode, replayCode),
   },
   onGlobalExamRewind: (cb: () => void) => {
     const handler = () => cb();

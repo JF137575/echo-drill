@@ -31,11 +31,11 @@ export interface CorpusSentence {
 }
 
 export interface KeyBindings {
+  playPause: string;
+  confirmNext: string;
+  rewind: string;
   replay: string;
-  reveal: string;
-  submit: string;
-  mouseSideSubmit: boolean;
-  mouseSideButton: 'any' | 'back' | 'forward';
+  skip: string;
 }
 
 export interface SoundSettings {
@@ -221,7 +221,11 @@ export interface EchoAPI {
     clear: () => Promise<{ ok: boolean }>;
   };
   exam: {
-    setGlobalRewind: (enabled: boolean) => Promise<{ ok: boolean; registered: boolean }>;
+    setGlobalRewind: (
+      enabled: boolean,
+      rewindCode?: string,
+      replayCode?: string
+    ) => Promise<{ ok: boolean; registered: boolean }>;
   };
   onGlobalExamRewind: (cb: () => void) => () => void;
   onGlobalExamReplayLine: (cb: () => void) => () => void;

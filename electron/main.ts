@@ -251,37 +251,70 @@ function registerIpcHandlers() {
     return db.recordPracticeResult(payload);
   });
 
-  // Exam Mode global shortcuts: R (section rewind) & Ctrl+R (instant single-line replay, no cooldown)
+function codeToElectronAccelerator(binding: string): string | null {
+  if (!binding) return null;
+  const parts = binding.split('+');
+  const mapped: string[] = [];
+  for (const part of parts) {
+    if (part === 'Ctrl') mapped.push('CommandOrControl');
+    else if (part === 'Alt') mapped.push('Alt');
+    else if (part === 'Shift') mapped.push('Shift');
+    else if (part.startsWith('Key') && part.length === 4) mapped.push(part.slice(3));
+    else if (part.startsWith('Digit') && part.length === 6) mapped.push(part.slice(5));
+    else if (part === 'Space') mapped.push('Space');
+    else if (part === 'Enter') mapped.push('Enter');
+    else if (part === 'Tab') mapped.push('Tab');
+    else if (part.startsWith('Arrow')) mapped.push(part.slice(5));
+    else mapped.push(part);
+  }
+  return mapped.join('+');
+}
+
+  // Exam Mode global shortcuts (synced with user's KeyBindings: rewind & replay)
   let lastGlobalRewindAt = 0;
-  ipcMain.handle('exam:setGlobalRewind', (_e, enabled: boolean) => {
-    try {
-      if (enabled) {
-        if (!globalShortcut.isRegistered('R')) {
-          globalShortcut.register('R', () => {
-            const now = Date.now();
-            if (now - lastGlobalRewindAt < 180) return; // guard against key repeat
-            lastGlobalRewindAt = now;
-            mainWindow?.webContents.send('global-exam-rewind');
-          });
+  let activeGlobalRewindAccel: string | null = null;
+  let activeGlobalReplayAccel: string | null = null;
+
+  ipcMain.handle(
+    'exam:setGlobalRewind',
+    (_e, enabled: boolean, rewindCode?: string, replayCode?: string) => {
+      try {
+        if (activeGlobalRewindAccel && globalShortcut.isRegistered(activeGlobalRewindAccel)) {
+          globalShortcut.unregister(activeGlobalRewindAccel);
         }
-        if (!globalShortcut.isRegistered('CommandOrControl+R')) {
-          globalShortcut.register('CommandOrControl+R', () => {
-            mainWindow?.webContents.send('global-exam-replay-line');
-          });
+        if (activeGlobalReplayAccel && globalShortcut.isRegistered(activeGlobalReplayAccel)) {
+          globalShortcut.unregister(activeGlobalReplayAccel);
         }
-      } else {
-        if (globalShortcut.isRegistered('R')) {
-          globalShortcut.unregister('R');
+        activeGlobalRewindAccel = null;
+        activeGlobalReplayAccel = null;
+
+        if (enabled) {
+          const kb = settingsStore.get().keybindings;
+          const rwAccel = codeToElectronAccelerator(rewindCode || kb.rewind || 'KeyR');
+          const rpAccel = codeToElectronAccelerator(replayCode || kb.replay || 'Ctrl+KeyR');
+
+          if (rwAccel) {
+            globalShortcut.register(rwAccel, () => {
+              const now = Date.now();
+              if (now - lastGlobalRewindAt < 180) return;
+              lastGlobalRewindAt = now;
+              mainWindow?.webContents.send('global-exam-rewind');
+            });
+            activeGlobalRewindAccel = rwAccel;
+          }
+          if (rpAccel && rpAccel !== rwAccel) {
+            globalShortcut.register(rpAccel, () => {
+              mainWindow?.webContents.send('global-exam-replay-line');
+            });
+            activeGlobalReplayAccel = rpAccel;
+          }
         }
-        if (globalShortcut.isRegistered('CommandOrControl+R')) {
-          globalShortcut.unregister('CommandOrControl+R');
-        }
+        return { ok: true, registered: Boolean(activeGlobalRewindAccel) };
+      } catch (err: any) {
+        return { ok: false, registered: false, error: err?.message };
       }
-      return { ok: true, registered: globalShortcut.isRegistered('R') };
-    } catch (err: any) {
-      return { ok: false, registered: false, error: err?.message };
     }
-  });
+  );
 
   // Synthesis Mode
   ipcMain.handle('synthesis:configure', (_e, config: SynthesisSessionConfig) => {

@@ -27,11 +27,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
     examReactPauseSec: 1.2,
   },
   keybindings: {
-    replay: 'Tab',
-    reveal: 'Space',
-    submit: 'Space',
-    mouseSideSubmit: false,
-    mouseSideButton: 'any',
+    playPause: 'Space',
+    confirmNext: 'Enter',
+    rewind: 'KeyR',
+    replay: 'Ctrl+KeyR',
+    skip: 'KeyK',
   },
   sound: {
     enabled: true,
@@ -77,14 +77,13 @@ export class SettingsStore {
         const merged = deepMerge(DEFAULT_SETTINGS, parsed);
         let needsSave = false;
         const extraFlags: Record<string, unknown> = {};
-        if (parsed._v2Migrated) extraFlags._v2Migrated = true;
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
+        if (parsed._v4UnifiedKeysMigrated) extraFlags._v4UnifiedKeysMigrated = true;
 
-        // Migrate v1 default (Enter + mouseSideSubmit) to v2 default (Space for both reveal & next)
-        if (!parsed._v2Migrated && parsed?.keybindings?.submit === 'Enter') {
-          merged.keybindings.submit = 'Space';
-          merged.keybindings.mouseSideSubmit = false;
-          extraFlags._v2Migrated = true;
+        // Migrate legacy keybindings (v1/v2) to unified v4 keybindings across all modes
+        if (!parsed._v4UnifiedKeysMigrated && !parsed?.keybindings?.playPause) {
+          merged.keybindings = structuredClone(DEFAULT_SETTINGS.keybindings);
+          extraFlags._v4UnifiedKeysMigrated = true;
           needsSave = true;
         }
 

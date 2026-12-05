@@ -32,11 +32,11 @@ export interface CorpusSentence {
 }
 
 export interface KeyBindings {
-  replay: string;       // KeyboardEvent.code e.g. "Tab"
-  reveal: string;       // KeyboardEvent.code e.g. "Space"
-  submit: string;       // KeyboardEvent.code e.g. "Enter"
-  mouseSideSubmit: boolean;
-  mouseSideButton: 'any' | 'back' | 'forward';
+  playPause: string;    // Default "Space" (play / pause in all modes)
+  confirmNext: string;  // Default "Enter" (reveal & submit/next in Reading/Synthesis)
+  rewind: string;       // Default "KeyR" (previous sentence in Reading; section rewind in Exam)
+  replay: string;       // Default "Ctrl+KeyR" (instant replay current sentence in all modes)
+  skip: string;         // Default "KeyK" (skip section in Exam; Ctrl+skip skips single line)
 }
 
 export interface SoundSettings {

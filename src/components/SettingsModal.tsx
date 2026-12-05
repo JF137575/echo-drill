@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check } from 'lucide-react';
 import {
   AppSettings,
+  KeyBindings,
   KokoroStatus,
   OllamaModelInfo,
   PromptKey,
   TTSProviderName,
   TTSVoiceOption,
 } from '../types';
-import { formatKeyCode } from '../utils/keymatch';
+import { formatKeyCode, recordKeyBindingFromEvent } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 
 export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio';
@@ -52,7 +53,7 @@ const PROMPT_ITEMS: Array<{ key: PromptKey; label: string; desc: string }> = [
   },
 ];
 
-type RecordingAction = 'replay' | 'reveal' | 'submit' | null;
+type RecordingAction = keyof KeyBindings | null;
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -167,7 +168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [open, section, tts.provider]);
 
-  // Keybinding recorder listener
+  // Keybinding recorder listener (supports single keys and Ctrl/Alt/Shift combos)
   useEffect(() => {
     if (!recording) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -177,7 +178,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setRecording(null);
         return;
       }
-      const next = { ...settings.keybindings, [recording]: e.code };
+      const recorded = recordKeyBindingFromEvent(e);
+      if (!recorded) return;
+      const next = { ...settings.keybindings, [recording]: recorded };
       setRecording(null);
       void onUpdate({ keybindings: next });
       soundEngine.playSelect();
@@ -572,14 +575,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {section === 'keybindings' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-[12px] text-zinc-400">
-                  点击右侧按键框后按下目标键即可修改（Esc 取消）。
+                  读句、造句与实战模式共享同一套按键映射。点击右侧按键框后按下目标键或组合键即可修改（Esc 取消）。
                 </p>
                 <button
                   type="button"
                   onClick={() => void onResetKeybindings()}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11.5px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-[11.5px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
                 >
                   <RotateCcw className="w-3 h-3" />
                   恢复默认
@@ -589,9 +592,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="rounded-lg bg-[#0D0E11] border border-white/[0.07] divide-y divide-white/[0.06]">
                 {(
                   [
-                    { key: 'replay', label: '重播当前句', desc: '盲听态与揭示态均可重播' },
-                    { key: 'reveal', label: '揭示原句', desc: '盲听遮罩下展开原句（默认 Space）' },
-                    { key: 'submit', label: '提交并下一题', desc: '揭示态下提交标记并切题（默认 Space）' },
+                    {
+                      key: 'playPause',
+                      label: '播放 / 暂停',
+                      desc: '全模式通用：暂停或继续当前音频（实战模式兼作开始键）',
+                    },
+                    {
+                      key: 'confirmNext',
+                      label: '揭示原句 / 下一题',
+                      desc: '读句与造句模式：盲听态揭示原句，揭示态提交并切题',
+                    },
+                    {
+                      key: 'rewind',
+                      label: '回退上一句 / 段首响铃',
+                      desc: '读句模式回到上一句；实战模式全局回退段首（等待期连按退上一段）',
+                    },
+                    {
+                      key: 'replay',
+                      label: '瞬时重播当前句',
+                      desc: '全模式零延迟重播当前单句（实战模式下在软件外同样生效）',
+                    },
+                    {
+                      key: 'skip',
+                      label: '跳过本段（Ctrl+该键 跳过单句）',
+                      desc: '实战模式窗口内跳过整段；按住 Ctrl 加该键跳过当前单句',
+                    },
                   ] as const
                 ).map((row) => (
                   <div
@@ -605,7 +630,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setRecording(row.key)}
-                      className={`min-w-[92px] px-3 py-1.5 rounded-md border font-mono text-[12px] transition-colors cursor-pointer ${
+                      className={`min-w-[98px] px-3 py-1.5 rounded-md border font-mono text-[12px] transition-colors cursor-pointer shrink-0 ${
                         recording === row.key
                           ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
                           : 'bg-[#14161B] border-white/[0.09] text-zinc-200 hover:border-white/[0.2]'
@@ -617,69 +642,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                 ))}
-
-                {/* Mouse Side Button Configuration */}
-                <div className="px-4 py-3.5 space-y-3">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-[13px] font-medium text-zinc-200">
-                        鼠标侧键提交并下一题
-                      </div>
-                      <div className="text-[11px] text-zinc-500 mt-0.5">
-                        拦截鼠标前进/后退侧键用于快速切题
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onUpdate({
-                          keybindings: {
-                            ...settings.keybindings,
-                            mouseSideSubmit: !settings.keybindings.mouseSideSubmit,
-                          },
-                        })
-                      }
-                      className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
-                        settings.keybindings.mouseSideSubmit ? 'bg-emerald-500' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <div
-                        className={`w-4.5 h-4.5 rounded-full bg-white transition-transform ${
-                          settings.keybindings.mouseSideSubmit ? 'translate-x-4.5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {settings.keybindings.mouseSideSubmit && (
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      {(
-                        [
-                          { id: 'any', label: '任意侧键' },
-                          { id: 'back', label: '仅后退侧键' },
-                          { id: 'forward', label: '仅前进侧键' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            void onUpdate({
-                              keybindings: { ...settings.keybindings, mouseSideButton: opt.id },
-                            })
-                          }
-                          className={`px-2.5 py-1 rounded-md text-[12px] border transition-colors cursor-pointer ${
-                            settings.keybindings.mouseSideButton === opt.id
-                              ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-300'
-                              : 'bg-[#14161B] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
           )}
