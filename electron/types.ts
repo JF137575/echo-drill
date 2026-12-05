@@ -97,10 +97,23 @@ export interface MaterialGenerateResult {
 
 export type TTSProviderName = 'edge_neural' | 'kokoro';
 
+export interface KokoroInstallSettings {
+  packageSource: 'pypi' | 'tuna';
+  modelSource: 'github' | 'huggingface' | 'custom';
+  modelMirrorUrl: string;
+  useProxy: boolean;
+}
+
+export interface KokoroGpuFallback {
+  gpu: string;
+  reason: 'unsupported_gpu' | 'unsupported_platform' | 'driver_unavailable' | 'cuda_provider_missing' | 'cuda_failed';
+  detail?: string;
+}
+
 export type KokoroStatus =
   | { state: 'not_installed' | 'installed' | 'starting' }
   | { state: 'installing'; progress?: number; stage?: string; detail?: string }
-  | { state: 'ready'; device: 'cpu' | 'cuda' }
+  | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
   | { state: 'error'; message: string };
 
 export interface TTSSettings {
@@ -109,6 +122,7 @@ export interface TTSSettings {
   voiceW: string;       // Exam mode W: voice (default en-US-JennyNeural)
   voiceM: string;       // Exam mode M: voice (default en-US-GuyNeural)
   kokoro: { voice: string; voiceW: string; voiceM: string };
+  kokoroInstall: KokoroInstallSettings;
   rate: number;         // -30 to +30 (%)
   proxyUrl: string;     // optional e.g. http://127.0.0.1:7897
   examThinkPauseSec: number;    // Pause before section chime for thinking (default 3.5s)

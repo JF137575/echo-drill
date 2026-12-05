@@ -81,3 +81,14 @@ export function matchesKeyBinding(e: KeyboardEvent, targetBinding: string): bool
   }
   return e.code === mainCode;
 }
+
+export function matchesPlaybackShortcut(event: KeyboardEvent, binding: string): boolean {
+  if (matchesKeyBinding(event, binding)) return true;
+  if (!matchesKeyBinding(event, 'Tab')) return false;
+  const target = event.target;
+  return !(target instanceof HTMLElement && target.closest(':focus-visible'));
+}
+
+export function formatPlaybackShortcut(binding: string): string {
+  return !binding || binding === 'Tab' ? 'Tab' : `${formatKeyCode(binding)} / Tab`;
+}

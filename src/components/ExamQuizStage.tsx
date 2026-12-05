@@ -16,7 +16,7 @@ import {
   Maximize2,
   Subtitles,
 } from 'lucide-react';
-import { ExamOptionKey, ExamQuestion } from '../types';
+import { EXAM_OPTION_KEYS, type ExamOptionKey, type ExamQuestion } from '../types';
 import { soundEngine } from '../utils/sound';
 import { AudioRhythmOrb } from './AudioRhythmOrb';
 import { LiveSubtitle } from './LiveSubtitle';
@@ -32,6 +32,8 @@ interface ExamQuizStageProps {
   isSpeakingAudio: boolean;
   countdownLabel: string;
   countdownProgress: number | null;
+  playbackShortcut: string;
+  rewindShortcut: string;
   analyserRef: React.MutableRefObject<AnalyserNode | null>;
   audioRef: React.MutableRefObject<HTMLAudioElement | null>;
   showTranscript: boolean;
@@ -39,17 +41,15 @@ interface ExamQuizStageProps {
   previewLineId: string | null;
   onToggleTranscript: () => void;
   onTogglePlayPause: () => void;
-  onRewindR: () => void;
   onSkipSectionK: () => void;
   onPlaySection: (secIdx: number) => void;
   onPlaySingleLine: (line: ExamLine) => void;
   onPauseAudio: () => void;
   onResetPlayback: () => void;
   onBackToEdit: () => void;
+  onAbandon: () => void;
   onOpenGenerator: () => void;
 }
-
-const OPTION_KEYS: ExamOptionKey[] = ['A', 'B', 'C'];
 
 function inferSectionLabel(sec: ExamSection): string {
   const hasSpeakers = sec.lines.some((l) => l.speaker === 'W' || l.speaker === 'M');
@@ -89,6 +89,8 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   isSpeakingAudio,
   countdownLabel,
   countdownProgress,
+  playbackShortcut,
+  rewindShortcut,
   analyserRef,
   audioRef,
   showTranscript,
@@ -101,6 +103,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   onPauseAudio,
   onResetPlayback,
   onBackToEdit,
+  onAbandon,
   onOpenGenerator,
 }) => {
   const [answers, setAnswers] = useState<Record<string, ExamOptionKey>>({});
@@ -337,9 +340,9 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   const isAudioActive = phase !== 'ready' && phase !== 'finished';
 
   const orbStatusLine = (() => {
-    if (phase === 'ready') return '先浏览题干 · 按 Space 或点击上方开始';
+    if (phase === 'ready') return `先浏览题干 · 按 ${playbackShortcut} 或点击上方开始`;
     if (phase === 'finished') return '音频播放完毕 · 可核对后交卷';
-    if (isPaused) return countdownLabel || '已暂停 · 按 Space 继续';
+    if (isPaused) return countdownLabel || `已暂停 · 按 ${playbackShortcut} 继续`;
     if (countdownLabel) return countdownLabel;
     if (phase === 'playing') {
       if (activeSpeaker === 'W') return 'W · 女声朗读中';
@@ -410,7 +413,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
               >
                 <PencilLine className="w-3.5 h-3.5 text-zinc-400" />
-                <span>编辑原稿</span>
+                <span>编辑试卷</span>
               </button>
               <button
                 type="button"
@@ -499,7 +502,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
                         </div>
 
                         <div className="mt-3 space-y-2">
-                          {OPTION_KEYS.map((key, optIdx) => {
+                          {EXAM_OPTION_KEYS.map((key, optIdx) => {
                             const isChosen = selected === key;
                             const isAnswerKey = q.answer === key;
 
@@ -662,7 +665,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
 
         {/* Clean, airy options */}
         <div className="mt-5 space-y-2.5">
-          {OPTION_KEYS.map((key, optIdx) => {
+          {EXAM_OPTION_KEYS.map((key, optIdx) => {
             const optText = q.options[optIdx];
             const isChosen = selected === key;
             const isCrossedOut = Boolean(eliminated[`${q.id}:${key}`]) && !isChosen;
@@ -793,6 +796,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
                 phase={phase}
                 speaker={activeSpeaker}
                 countdownProgress={countdownProgress}
+                playbackShortcut={playbackShortcut}
                 onClick={onTogglePlayPause}
               />
 
@@ -839,7 +843,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
               <button
                 type="button"
                 onClick={handleReplayCurrentSection}
-                title="从本段开头重播 (R)"
+                title="从本段开头重播"
                 className="inline-flex items-center gap-1 text-zinc-400 hover:text-emerald-300 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -1006,7 +1010,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
         {/* Center: Whisper-quiet keyboard hints */}
         <div className="hidden lg:flex items-center gap-3 text-[11px] text-zinc-600 shrink-0">
           <span>
-            <kbd className="font-mono text-zinc-500">Space</kbd> 播放/暂停
+            <kbd className="font-mono text-zinc-500">{playbackShortcut}</kbd> 播放/暂停
           </span>
           <span>·</span>
           <span>
@@ -1016,7 +1020,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
           <span>右键 排除</span>
           <span>·</span>
           <span>
-            <kbd className="font-mono text-zinc-500">R</kbd> 回退
+            <kbd className="font-mono text-zinc-500">{rewindShortcut}</kbd> 回退
           </span>
           <span>·</span>
           <span>
@@ -1074,12 +1078,11 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
 
           <button
             type="button"
-            onClick={onBackToEdit}
-            title="返回编辑原稿"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            onClick={onAbandon}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
-            <PencilLine className="w-3.5 h-3.5" />
-            <span>编辑</span>
+            <X className="w-3.5 h-3.5" />
+            <span>放弃试题</span>
           </button>
 
           <button

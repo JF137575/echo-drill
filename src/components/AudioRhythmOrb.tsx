@@ -8,6 +8,7 @@ interface AudioRhythmOrbProps {
   phase: ExamPhase;
   speaker: SpeakerRole;
   countdownProgress: number | null;
+  playbackShortcut: string;
   onClick?: () => void;
 }
 
@@ -150,6 +151,7 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
   phase,
   speaker,
   countdownProgress,
+  playbackShortcut,
   onClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -401,7 +403,7 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
     <button
       type="button"
       onClick={onClick}
-      title={isSpeaking && !isPaused ? '点击暂停 (Space)' : '点击播放 / 继续 (Space)'}
+      title={`${isSpeaking && !isPaused ? '点击暂停' : '点击播放 / 继续'} (${playbackShortcut})`}
       className="group relative flex items-center justify-center rounded-full transition-transform duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer focus:outline-none"
     >
       <canvas

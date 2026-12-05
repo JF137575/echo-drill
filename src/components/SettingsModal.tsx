@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check, Loader2, Square } from 'lucide-react';
 import {
   AppSettings,
   KeyBindings,
+  KokoroInstallSettings,
   KokoroStatus,
   OllamaModelInfo,
   PromptKey,
@@ -11,6 +12,7 @@ import {
 } from '../types';
 import { formatKeyCode, recordKeyBindingFromEvent } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
+import { KokoroGpuNotice, KokoroInstallOptions } from './KokoroInstallOptions';
 
 export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio';
 
@@ -54,6 +56,15 @@ const PROMPT_ITEMS: Array<{ key: PromptKey; label: string; desc: string }> = [
 ];
 
 type RecordingAction = keyof KeyBindings | null;
+type VoiceField = 'voice' | 'voiceW' | 'voiceM';
+
+const VOICE_FIELDS = [
+  { key: 'voice', label: '默认发音人（读句 / 造句 / 无前缀行）', name: '默认音色', labelClass: 'text-zinc-400' },
+  { key: 'voiceW', label: 'W: 女声发音人', name: '女声', labelClass: 'text-emerald-300/85' },
+  { key: 'voiceM', label: 'M: 男声发音人', name: '男声', labelClass: 'text-sky-300/85' },
+] as const;
+
+const VOICE_SAMPLE = 'Take a moment to listen carefully. Have a wonderful day!';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -71,25 +82,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [promptSaved, setPromptSaved] = useState(false);
   const [voices, setVoices] = useState<TTSVoiceOption[]>([]);
   const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus | null>(null);
+  const [showKokoroReinstall, setShowKokoroReinstall] = useState(false);
+  const kokoroInstallPendingRef = useRef(false);
+  const [voicePreview, setVoicePreview] = useState<{ key: VoiceField; loading: boolean } | null>(null);
+  const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voicePreviewRequestRef = useRef(0);
   const tts = settings.tts;
   const voiceSettings = tts.provider === 'kokoro' ? tts.kokoro : tts;
 
-  const updateVoice = (key: 'voice' | 'voiceW' | 'voiceM', value: string) =>
+  const updateVoice = (key: VoiceField, value: string) =>
     onUpdate({ tts: tts.provider === 'kokoro'
       ? { ...tts, kokoro: { ...tts.kokoro, [key]: value } }
       : { ...tts, [key]: value } });
 
-  const installKokoro = async () => {
+  const stopVoicePreview = useCallback(() => {
+    voicePreviewRequestRef.current++;
+    const audio = voicePreviewAudioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      voicePreviewAudioRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    setVoicePreview(null);
+    setVoicePreviewError(null);
+    return stopVoicePreview;
+  }, [open, section, tts.provider, tts.rate, tts.proxyUrl, voiceSettings.voice, voiceSettings.voiceW, voiceSettings.voiceM, stopVoicePreview]);
+
+  const handleVoicePreview = async (key: VoiceField) => {
+    stopVoicePreview();
+    setVoicePreviewError(null);
+    if (voicePreview?.key === key) {
+      setVoicePreview(null);
+      return;
+    }
+
+    const requestId = voicePreviewRequestRef.current;
+    setVoicePreview({ key, loading: true });
+    const finish = (failed: boolean) => {
+      if (requestId !== voicePreviewRequestRef.current) return;
+      stopVoicePreview();
+      setVoicePreview(null);
+      if (failed) {
+        setVoicePreviewError(tts.provider === 'kokoro'
+          ? '试听失败，请检查 Kokoro 的运行状态后重试。'
+          : '试听失败，请检查语音引擎或网络连接后重试。');
+      }
+    };
+
+    try {
+      const src = await window.echoAPI.tts.synthesize(VOICE_SAMPLE, voiceSettings[key]);
+      if (requestId !== voicePreviewRequestRef.current) return;
+      const audio = new Audio(src);
+      voicePreviewAudioRef.current = audio;
+      audio.onended = () => finish(false);
+      audio.onerror = () => finish(true);
+      await audio.play();
+      if (requestId === voicePreviewRequestRef.current) {
+        setVoicePreview({ key, loading: false });
+      }
+    } catch {
+      finish(true);
+    }
+  };
+
+  const installKokoro = async (kokoroInstall: KokoroInstallSettings, proxyUrl: string) => {
+    if (kokoroInstallPendingRef.current) return;
+    kokoroInstallPendingRef.current = true;
     setKokoroStatus({ state: 'installing', progress: 0, stage: '准备安装…' });
     try {
-      setKokoroStatus(await window.echoAPI.tts.installKokoro());
+      await onUpdate({ tts: { ...tts, kokoroInstall, proxyUrl } });
+      const status = await window.echoAPI.tts.installKokoro();
+      setKokoroStatus(status);
+      if (status.state === 'ready') setShowKokoroReinstall(false);
     } catch {
       setKokoroStatus({ state: 'error', message: '安装请求失败，请重试。' });
+    } finally {
+      kokoroInstallPendingRef.current = false;
     }
   };
 
   const kokoroInstalled = kokoroStatus?.state === 'installed' || kokoroStatus?.state === 'starting'
     || kokoroStatus?.state === 'ready';
+  const gpuFallback = kokoroStatus?.state === 'ready' && kokoroStatus.device === 'cpu'
+    ? kokoroStatus.gpuFallback : undefined;
   const kokoroLabel = kokoroStatus?.state === 'ready'
     ? `Kokoro · ${kokoroStatus.device === 'cuda' ? 'NVIDIA GPU' : 'CPU'}`
     : ({ not_installed: 'Kokoro 未安装', installing: '正在安装 Kokoro…', installed: 'Kokoro 已安装',
@@ -157,8 +237,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setVoices([]);
     void window.echoAPI.tts.listVoices().then((list) => { if (active) setVoices(list); });
     const refresh = async () => {
+      const installPending = kokoroInstallPendingRef.current;
       const status = await window.echoAPI.tts.kokoroStatus();
-      if (active) setKokoroStatus(status);
+      if (active && installPending === kokoroInstallPendingRef.current &&
+          (!installPending || status.state === 'installing')) setKokoroStatus(status);
     };
     void refresh();
     const timer = setInterval(() => void refresh(), 400);
@@ -595,7 +677,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {
                       key: 'playPause',
                       label: '播放 / 暂停',
-                      desc: '全模式通用：暂停或继续当前音频（实战模式兼作开始键）',
+                      desc: '全模式通用。练习区也可用 Tab 播放或暂停。',
                     },
                     {
                       key: 'confirmNext',
@@ -605,12 +687,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {
                       key: 'rewind',
                       label: '回退上一句 / 段首响铃',
-                      desc: '读句模式回到上一句；实战模式全局回退段首（等待期连按退上一段）',
+                      desc: '读句模式回到上一句，实战模式在应用窗口内回退段首（等待期连按退上一段）',
                     },
                     {
                       key: 'replay',
                       label: '瞬时重播当前句',
-                      desc: '全模式零延迟重播当前单句（实战模式下在软件外同样生效）',
+                      desc: '在应用窗口内立即重播当前单句',
                     },
                     {
                       key: 'skip',
@@ -665,16 +747,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </select>
                   <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-zinc-400">
                     <span role="status">{kokoroStatus ? kokoroLabel : '正在检查 Kokoro…'}</span>
-                    {kokoroStatus && !kokoroInstalled && kokoroStatus.state !== 'installing' && (
+                    {gpuFallback && gpuFallback.reason !== 'unsupported_gpu' && gpuFallback.reason !== 'unsupported_platform' && (
                       <button
                         type="button"
-                        onClick={() => void installKokoro()}
+                        aria-expanded={showKokoroReinstall}
+                        onClick={() => setShowKokoroReinstall((show) => !show)}
                         className="shrink-0 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] px-2.5 py-1 text-[12px] text-zinc-200 transition-colors cursor-pointer"
                       >
-                        {kokoroStatus.state === 'error' ? '重试安装' : '安装 Kokoro'}
+                        {showKokoroReinstall ? '收起安装选项' : '重新安装选项'}
                       </button>
                     )}
                   </div>
+                  {gpuFallback && <KokoroGpuNotice fallback={gpuFallback} />}
+                  {kokoroStatus && (!kokoroInstalled || showKokoroReinstall) && (
+                    <KokoroInstallOptions
+                      settings={tts.kokoroInstall}
+                      proxyUrl={tts.proxyUrl}
+                      installing={kokoroStatus.state === 'installing'}
+                      buttonLabel={kokoroInstalled ? '重新安装 Kokoro' : kokoroStatus.state === 'error' ? '重试安装' : '安装 Kokoro'}
+                      onInstall={(options, proxy) => void installKokoro(options, proxy)}
+                    />
+                  )}
                   {kokoroStatus?.state === 'installing' && (() => {
                     const pct = Math.max(0, Math.min(100, kokoroStatus.progress ?? 0));
                     return (
@@ -712,58 +805,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-[12px] text-zinc-400 mb-1.5">
-                    默认发音人（读句 / 造句 / 无前缀行）
-                  </label>
-                  <select
-                    value={voiceSettings.voice}
-                    onChange={(e) => void updateVoice('voice', e.target.value)}
-                    className="echo-select w-full rounded-lg bg-[#14161B] border border-white/[0.08] px-3 py-2 text-[13px] text-zinc-200 focus:outline-none focus:border-emerald-500/50"
-                  >
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label} ({v.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[12px] text-emerald-300/85 mb-1.5">
-                      W: 女声发音人
-                    </label>
-                    <select
-                      value={voiceSettings.voiceW}
-                      onChange={(e) => void updateVoice('voiceW', e.target.value)}
-                      className="echo-select w-full rounded-lg bg-[#14161B] border border-white/[0.08] px-3 py-2 text-[12.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/50"
-                    >
-                      {voices.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {VOICE_FIELDS.map(({ key, label, name, labelClass }) => {
+                    const selectedVoice = voiceSettings[key];
+                    const previewing = voicePreview?.key === key;
+                    const waiting = previewing && voicePreview.loading;
+                    const action = waiting ? '取消' : previewing ? '停止' : '试听';
 
-                  <div>
-                    <label className="block text-[12px] text-sky-300/85 mb-1.5">
-                      M: 男声发音人
-                    </label>
-                    <select
-                      value={voiceSettings.voiceM}
-                      onChange={(e) => void updateVoice('voiceM', e.target.value)}
-                      className="echo-select w-full rounded-lg bg-[#14161B] border border-white/[0.08] px-3 py-2 text-[12.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/50"
-                    >
-                      {voices.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                    return (
+                      <div key={key} className={key === 'voice' ? 'sm:col-span-2' : undefined}>
+                        <label htmlFor={`tts-${key}`} className={`mb-1.5 block text-[12px] ${labelClass}`}>
+                          {label}
+                        </label>
+                        <div className="flex items-stretch gap-2">
+                          <select
+                            id={`tts-${key}`}
+                            value={selectedVoice}
+                            onChange={(event) => void updateVoice(key, event.target.value)}
+                            className="echo-select min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#14161B] px-3 py-2 text-[12.5px] text-zinc-200 focus:border-emerald-500/50 focus:outline-none"
+                          >
+                            {!voices.some((voice) => voice.id === selectedVoice) && (
+                              <option value={selectedVoice}>{selectedVoice || '选择音色'}</option>
+                            )}
+                            {voices.map((voice) => (
+                              <option key={voice.id} value={voice.id}>
+                                {key === 'voice' ? `${voice.label} (${voice.id})` : voice.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            aria-label={`${action}${name}`}
+                            disabled={!selectedVoice}
+                            onClick={() => void handleVoicePreview(key)}
+                            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-[12px] text-zinc-300 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            {waiting ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              : previewing ? <Square className="h-3.5 w-3.5" />
+                                : <Volume2 className="h-3.5 w-3.5" />}
+                            {action}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+                {voicePreviewError && <p role="alert" className="text-[12px] text-amber-300">{voicePreviewError}</p>}
 
                 <div>
                   <div className="flex items-center justify-between text-[12px] text-zinc-400 mb-2">

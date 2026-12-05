@@ -8,7 +8,7 @@ interface MaterialGeneratorModalProps {
   mode: 'reading' | 'exam';
   weaknessCount: number;
   onClose: () => void;
-  onGenerated: (text: string, questions?: ExamQuestion[], autoEnter?: boolean) => void;
+  onGenerated: (text: string, questions?: ExamQuestion[]) => void;
   onOpenPromptSettings?: () => void;
 }
 
@@ -88,7 +88,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
         extraInstruction: extraInstruction.trim() || undefined,
       });
       soundEngine.playSubmit();
-      onGenerated(res.text, res.questions, withQuiz && Boolean(res.questions?.length));
+      onGenerated(res.text, res.questions);
       onClose();
     } catch (err: any) {
       setError(err?.message || '生成失败，请检查模型连接或设置');
@@ -120,7 +120,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
               {mode === 'reading'
                 ? '使用当前配置的模型生成英文材料，填入后可继续手动修改'
                 : withQuiz
-                ? '同步生成听力稿与高考 A/B/C 选择题，生成后直接进入沉浸式答题'
+                ? '同步生成听力稿与高考 A/B/C 选择题，生成后可预览和修改'
                 : '使用当前配置的模型生成英文听力稿，填入后可继续手动修改'}
             </div>
           </div>
@@ -245,7 +245,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
               <div>
                 <div className="text-[12.5px] text-zinc-200">同步生成配套选择题</div>
                 <div className="text-[11px] text-zinc-500 mt-0.5">
-                  按高考规范每段配 1–4 道 A/B/C 单选与解析，生成后直接进入沉浸式答题
+                  按高考规范每段配 1–4 道 A/B/C 单选与解析
                 </div>
               </div>
               <button
@@ -352,7 +352,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
                 </>
               ) : (
                 <>
-                  <span>{withQuiz ? '生成并开始答题' : '生成并填入'}</span>
+                  <span>{withQuiz ? '生成并预览' : '生成并填入'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}

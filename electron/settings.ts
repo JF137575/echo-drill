@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     voiceW: 'en-US-JennyNeural',
     voiceM: 'en-US-GuyNeural',
     kokoro: { voice: 'af_heart', voiceW: 'af_bella', voiceM: 'am_michael' },
+    kokoroInstall: { packageSource: 'pypi', modelSource: 'github', modelMirrorUrl: '', useProxy: false },
     rate: 0,
     proxyUrl: '',
     examThinkPauseSec: 3.5,

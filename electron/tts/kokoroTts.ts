@@ -1,8 +1,9 @@
 import { ChildProcess, ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { KokoroStatus } from '../types';
+import { KokoroGpuFallback, KokoroInstallSettings, KokoroStatus } from '../types';
 import { TTSProvider, TTSSynthesizeOptions, TTSVoiceOption } from './types';
 
 const VOICES: TTSVoiceOption[] = [
@@ -15,6 +16,10 @@ const VOICES: TTSVoiceOption[] = [
 ];
 
 const CUDA_HOME = process.env.CUDA_PATH || process.env.CUDA_HOME || '/usr/local/cuda';
+const PYPI = 'https://pypi.org/simple';
+const TUNA_PYPI = 'https://pypi.tuna.tsinghua.edu.cn/simple';
+// This revision contains both release assets with the same SHA-256 hashes.
+const HUGGING_FACE_MODEL = 'https://huggingface.co/ExNihilus/kokoro-onnx/resolve/9f31909e46def1b473b178c9fd330e00801fa1f4/';
 
 function runtimeEnvironment(): NodeJS.ProcessEnv {
   if (process.platform !== 'linux') return process.env;
@@ -26,11 +31,63 @@ function runtimeEnvironment(): NodeJS.ProcessEnv {
   };
 }
 
+function parseHttpUrl(value: string, message: string): URL {
+  const url = URL.canParse(value.trim()) ? new URL(value.trim()) : null;
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.search || url.hash) {
+    throw new Error(message);
+  }
+  return url;
+}
+
+function installerEnvironment(settings: KokoroInstallSettings, proxyUrl: string): NodeJS.ProcessEnv {
+  let modelBase = '';
+  if (settings.modelSource === 'custom') {
+    const message = '模型镜像须为 HTTP 或 HTTPS 目录地址，例如 https://example.com/kokoro/。';
+    const url = parseHttpUrl(settings.modelMirrorUrl, message);
+    if (url.username || url.password) throw new Error(message);
+    if (!url.pathname.endsWith('/')) url.pathname += '/';
+    modelBase = url.href;
+  } else if (settings.modelSource === 'huggingface') {
+    modelBase = HUGGING_FACE_MODEL;
+  }
+
+  let proxy = '';
+  if (settings.useProxy) {
+    const message = '请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7897。';
+    const url = parseHttpUrl(proxyUrl, message);
+    if (url.protocol !== 'http:' || url.pathname !== '/') throw new Error(message);
+    proxy = url.href;
+  }
+
+  const index = settings.packageSource === 'tuna' ? TUNA_PYPI : PYPI;
+  const env = { ...runtimeEnvironment() };
+  for (const key of Object.keys(env)) {
+    if (/^(?:http_proxy|https_proxy|all_proxy|no_proxy|pip_proxy|pip_no_index|pip_extra_index_url|uv_extra_index_url|uv_index)$/i.test(key)) {
+      delete env[key];
+    }
+  }
+  return {
+    ...env,
+    PIP_CONFIG_FILE: process.platform === 'win32' ? 'nul' : os.devNull,
+    PIP_INDEX_URL: index,
+    UV_DEFAULT_INDEX: index,
+    UV_INDEX_URL: index,
+    NO_PROXY: proxy ? '' : '*',
+    ...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, PIP_PROXY: proxy } : {}),
+    KOKORO_MODEL_BASE_URL: modelBase,
+  };
+}
+
+function redactProxyCredentials(message: string): string {
+  return message.replace(/(https?:\/\/)[^/\s@]+@/g, '$1***@');
+}
+
 interface WorkerResponse {
   id: number;
   device: 'cpu' | 'cuda';
   audio?: string;
   error?: string;
+  gpuFallback?: KokoroGpuFallback;
 }
 
 type WorkerRequest = { operation: 'status' } | {
@@ -45,6 +102,7 @@ class KokoroWorker {
   private id = 0;
   private pending = new Map<number, (error: Error | null, response?: WorkerResponse) => void>();
   device?: WorkerResponse['device'];
+  gpuFallback?: KokoroGpuFallback;
   closed = false;
 
   constructor(python: string, script: string, directory: string, cpuOnly: boolean) {
@@ -58,6 +116,7 @@ class KokoroWorker {
       try {
         const response = JSON.parse(line) as WorkerResponse;
         this.device = response.device;
+        this.gpuFallback = response.gpuFallback;
         this.pending.get(response.id)?.(response.error ? new Error(response.error) : null, response);
       } catch (error) {
         this.close(new Error('无法读取 Kokoro 响应', { cause: error }));
@@ -141,15 +200,17 @@ export class KokoroTTSAdapter implements TTSProvider {
     }
     if (this.failure) return { state: 'error', message: this.failure };
     if (!this.isInstalled()) return { state: 'not_installed' };
-    if (this.worker?.device && !this.worker.closed) return { state: 'ready', device: this.worker.device };
+    if (this.worker?.device && !this.worker.closed) {
+      return { state: 'ready', device: this.worker.device, gpuFallback: this.worker.gpuFallback };
+    }
     if (startIfInstalled) void this.getWorker().catch(() => undefined);
     return { state: this.starting ? 'starting' : 'installed' };
   }
 
-  install(): Promise<KokoroStatus> {
+  install(settings: KokoroInstallSettings, proxyUrl: string): Promise<KokoroStatus> {
     if (!this.installation) {
       this.setInstallProgress(0, '准备安装…', undefined, true);
-      this.installation = this.setup().finally(() => { this.installation = undefined; });
+      this.installation = this.setup(settings, proxyUrl).finally(() => { this.installation = undefined; });
     }
     return this.installation;
   }
@@ -164,10 +225,10 @@ export class KokoroTTSAdapter implements TTSProvider {
     return fs.readFileSync(path.join(__dirname, 'kokoroWorker.py'), 'utf8');
   }
 
-  private run(command: string, args: string[], timeout: number): Promise<string> {
+  private run(command: string, args: string[], timeout: number, env = runtimeEnvironment()): Promise<string> {
     if (this.disposed) return Promise.reject(new Error('应用正在退出'));
     return new Promise((resolve, reject) => {
-      this.installer = execFile(command, args, { timeout, windowsHide: true, env: runtimeEnvironment() }, (error, stdout, stderr) => {
+      this.installer = execFile(command, args, { timeout, windowsHide: true, env }, (error, stdout, stderr) => {
         this.installer = undefined;
         if (error) reject(new Error(stderr.trim() || error.message, { cause: error }));
         else resolve(stdout);
@@ -179,11 +240,12 @@ export class KokoroTTSAdapter implements TTSProvider {
     command: string,
     args: string[],
     timeout: number,
+    env: NodeJS.ProcessEnv,
     onLine: (line: string, stream: 'stdout' | 'stderr') => void
   ): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('应用正在退出'));
     return new Promise((resolve, reject) => {
-      const child = spawn(command, args, { windowsHide: true, env: runtimeEnvironment() });
+      const child = spawn(command, args, { windowsHide: true, env });
       this.installer = child;
       const stderrLines: string[] = [];
       let timedOut = false;
@@ -224,7 +286,7 @@ export class KokoroTTSAdapter implements TTSProvider {
     });
   }
 
-  private async createRuntime(): Promise<void> {
+  private async createRuntime(env: NodeJS.ProcessEnv): Promise<void> {
     this.setInstallProgress(2, '准备 Python 环境', '检测可用的 Python 版本…');
     const candidates = process.platform === 'win32'
       ? [['py', '-3.13'], ['py', '-3.12'], ['py', '-3.11'], ['python'], ['python3']]
@@ -247,7 +309,7 @@ export class KokoroTTSAdapter implements TTSProvider {
       throw new Error('找不到可用的 Python。请安装 Python 3.11、3.12 或 3.13（含 pip 和 venv），或安装 uv，然后重试。');
     }
     this.setInstallProgress(6, '准备 Python 环境', '正在通过 uv 准备 Python 3.12…');
-    await this.run('uv', ['venv', '--python', '3.12', '--seed', this.runtime], 300_000);
+    await this.run('uv', ['--no-config', 'venv', '--python', '3.12', '--seed', this.runtime], 300_000, env);
     this.setInstallProgress(12, '准备 Python 环境', '运行环境已就绪');
   }
 
@@ -271,7 +333,8 @@ export class KokoroTTSAdapter implements TTSProvider {
     packages: string[],
     startPct: number,
     endPct: number,
-    stage: string
+    stage: string,
+    env: NodeJS.ProcessEnv
   ): Promise<void> {
     let cursor = startPct;
     const span = Math.max(1, endPct - startPct);
@@ -280,8 +343,10 @@ export class KokoroTTSAdapter implements TTSProvider {
 
     await this.runStreaming(
       this.python,
-      ['-I', '-u', '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:', '--progress-bar=off', ...packages],
+      ['-I', '-u', '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:', '--progress-bar=off',
+        '--timeout', '45', '--retries', '4', ...packages],
       900_000,
+      env,
       (line) => {
         const trimmed = line.trim();
         if (!trimmed) return;
@@ -313,30 +378,31 @@ export class KokoroTTSAdapter implements TTSProvider {
     this.setInstallProgress(endPct, stage);
   }
 
-  private async setup(): Promise<KokoroStatus> {
-    if (this.starting) await this.starting.catch(() => undefined);
-    this.worker?.close();
-    this.failure = undefined;
-    this.setInstallProgress(1, '准备安装…', undefined, true);
+  private async setup(settings: KokoroInstallSettings, proxyUrl: string): Promise<KokoroStatus> {
     try {
+      const env = installerEnvironment(settings, proxyUrl);
+      if (this.starting) await this.starting.catch(() => undefined);
+      this.worker?.close();
+      this.failure = undefined;
+      this.setInstallProgress(1, '准备安装…', undefined, true);
       fs.rmSync(this.marker, { force: true });
       await fs.promises.rm(this.runtime, { recursive: true, force: true });
       await fs.promises.mkdir(this.directory, { recursive: true });
-      await this.createRuntime();
+      await this.createRuntime(env);
 
       this.setInstallProgress(13, '安装推理依赖', '正在检测 GPU / CUDA 环境…');
       const gpuRuntime = await this.gpuRuntime();
       const cpuRuntime = 'onnxruntime==1.23.2';
       const dependencies = ['numpy>=2.0.2', 'espeakng-loader>=0.2.4', 'phonemizer>=3.4.0'];
-      await this.pipInstall([gpuRuntime ?? cpuRuntime, ...dependencies], 14, 44, '安装推理依赖').catch(async (error) => {
+      await this.pipInstall([gpuRuntime ?? cpuRuntime, ...dependencies], 14, 44, '安装推理依赖', env).catch(async (error) => {
         if (!gpuRuntime) throw error;
-        console.warn('[Kokoro] GPU runtime installation failed:', error);
+        console.warn('[Kokoro] GPU runtime installation failed:', redactProxyCredentials(String(error)));
         this.setInstallProgress(20, '安装推理依赖', 'GPU 依赖不可用，改用 CPU 版本…', true);
-        await this.pipInstall([cpuRuntime, ...dependencies], 20, 44, '安装推理依赖');
+        await this.pipInstall([cpuRuntime, ...dependencies], 20, 44, '安装推理依赖', env);
       });
 
       // The GPU distribution already supplies onnxruntime and its CPU provider.
-      await this.pipInstall(['--no-deps', 'kokoro-onnx==0.6.1'], 44, 50, '安装语音组件');
+      await this.pipInstall(['--no-deps', 'kokoro-onnx==0.6.1'], 44, 50, '安装语音组件', env);
 
       // Download ONNX model (~310 MB, 90% weight) + voices (~27 MB, 10% weight) -> 50%..92%
       this.setInstallProgress(50, '下载语音模型', '正在连接下载源…');
@@ -345,6 +411,7 @@ export class KokoroTTSAdapter implements TTSProvider {
         this.python,
         ['-I', '-u', '-c', this.script(), 'download', this.directory],
         900_000,
+        env,
         (line, stream) => {
           if (stream !== 'stdout') return;
           try {
@@ -379,11 +446,11 @@ export class KokoroTTSAdapter implements TTSProvider {
       const response = await worker.request({ operation: 'synthesize', text: 'Hello.', voice: 'af_heart', speed: 1 });
       await fs.promises.writeFile(this.marker, '1');
       this.setInstallProgress(100, '安装完成');
-      return { state: 'ready', device: response.device };
+      return { state: 'ready', device: response.device, gpuFallback: response.gpuFallback };
     } catch (error) {
       this.worker?.close();
-      this.failure = error instanceof Error ? error.message : String(error);
-      console.warn('[Kokoro] Setup failed:', error);
+      this.failure = redactProxyCredentials(error instanceof Error ? error.message : String(error));
+      console.warn('[Kokoro] Setup failed:', this.failure);
       return { state: 'error', message: this.failure };
     }
   }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, Pause, Play, Check, RotateCcw, SkipBack } from 'lucide-react';
 import { DrillItem, KeyBindings, SemanticUnit, TTSSettings } from '../types';
-import { formatKeyCode, matchesKeyBinding } from '../utils/keymatch';
+import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker } from '../utils/tts';
 
@@ -346,7 +346,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     setPhase('revealed');
   }, []);
 
-  // Unified keyboard handler: Space (play/pause), Enter (reveal/next), Ctrl+R (replay), R (prev sentence)
+  // Unified keyboard handler for playback, replay, and answer controls
   useEffect(() => {
     if (!isActive || isModalOpen) return;
 
@@ -375,7 +375,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         return;
       }
 
-      if (matchesKeyBinding(e, keybindings.playPause)) {
+      if (matchesPlaybackShortcut(e, keybindings.playPause)) {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) void togglePlayPause();
@@ -639,7 +639,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   <Play className="w-3.5 h-3.5 text-emerald-400" />
                 )}
                 <span>
-                  {isPlayingAudio ? '暂停' : '播放'} ({formatKeyCode(keybindings.playPause)})
+                  {isPlayingAudio ? '暂停' : '播放'} ({formatPlaybackShortcut(keybindings.playPause)})
                 </span>
               </button>
               <button
@@ -786,7 +786,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                     <Play className="w-3.5 h-3.5 text-zinc-400" />
                   )}
                   <span>
-                    {isPlayingAudio ? '暂停' : '播放'} ({formatKeyCode(keybindings.playPause)})
+                    {isPlayingAudio ? '暂停' : '播放'} ({formatPlaybackShortcut(keybindings.playPause)})
                   </span>
                 </button>
 
@@ -829,7 +829,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       {/* Bottom Restrained Flow Hint Bar */}
       <footer className="w-full max-w-4xl flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-zinc-500 shrink-0">
         <span>
-          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.playPause)}</kbd> 播放/暂停
+          <kbd className="font-mono text-zinc-400">{formatPlaybackShortcut(keybindings.playPause)}</kbd> 播放/暂停
         </span>
         <span className="text-zinc-700">·</span>
         <span>

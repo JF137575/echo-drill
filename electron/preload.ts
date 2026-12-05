@@ -54,24 +54,6 @@ const api = {
     status: () => ipcRenderer.invoke('synthesis:status'),
     clear: () => ipcRenderer.invoke('synthesis:clear'),
   },
-  exam: {
-    setGlobalRewind: (enabled: boolean, rewindCode?: string, replayCode?: string) =>
-      ipcRenderer.invoke('exam:setGlobalRewind', enabled, rewindCode, replayCode),
-  },
-  onGlobalExamRewind: (cb: () => void) => {
-    const handler = () => cb();
-    ipcRenderer.on('global-exam-rewind', handler);
-    return () => {
-      ipcRenderer.removeListener('global-exam-rewind', handler);
-    };
-  },
-  onGlobalExamReplayLine: (cb: () => void) => {
-    const handler = () => cb();
-    ipcRenderer.on('global-exam-replay-line', handler);
-    return () => {
-      ipcRenderer.removeListener('global-exam-replay-line', handler);
-    };
-  },
   onNativeMouseSideButton: (cb: (direction: 'back' | 'forward') => void) => {
     const handler = (_e: Electron.IpcRendererEvent, dir: 'back' | 'forward') => cb(dir);
     ipcRenderer.on('native-mouse-side-button', handler);
