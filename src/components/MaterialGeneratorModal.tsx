@@ -8,7 +8,7 @@ interface MaterialGeneratorModalProps {
   mode: 'reading' | 'exam';
   weaknessCount: number;
   onClose: () => void;
-  onGenerated: (text: string, questions?: ExamQuestion[], autoEnter?: boolean) => void;
+  onGenerated: (text: string, questions?: ExamQuestion[]) => void;
   onOpenPromptSettings?: () => void;
 }
 
@@ -54,7 +54,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
   onGenerated,
   onOpenPromptSettings,
 }) => {
-  const [topic, setTopic] = useState('校园学习');
+  const [topic, setTopic] = useState('');
   const [difficulty, setDifficulty] = useState<MaterialGenerateRequest['difficulty']>('b1_b2');
   const [style, setStyle] = useState<MaterialGenerateRequest['style']>(
     mode === 'reading' ? 'sentences' : 'mixed'
@@ -79,7 +79,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
     try {
       const res = await window.echoAPI.llm.generateMaterial({
         mode,
-        topic: topic.trim() || '校园学习',
+        topic: mode === 'reading' ? topic.trim() || undefined : undefined,
         difficulty,
         count,
         style,
@@ -88,7 +88,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
         extraInstruction: extraInstruction.trim() || undefined,
       });
       soundEngine.playSubmit();
-      onGenerated(res.text, res.questions, withQuiz && Boolean(res.questions?.length));
+      onGenerated(res.text, res.questions);
       onClose();
     } catch (err: any) {
       setError(err?.message || '生成失败，请检查模型连接或设置');
@@ -120,7 +120,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
               {mode === 'reading'
                 ? '使用当前配置的模型生成英文材料，填入后可继续手动修改'
                 : withQuiz
-                ? '同步生成听力稿与高考 A/B/C 选择题，生成后直接进入沉浸式答题'
+                ? '同步生成听力稿与高考 A/B/C 选择题，生成后可预览和修改'
                 : '使用当前配置的模型生成英文听力稿，填入后可继续手动修改'}
             </div>
           </div>
@@ -136,35 +136,39 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
 
         {/* Body */}
         <div className="p-5 space-y-4 overflow-y-auto max-h-[72vh]">
-          {/* Topic */}
-          <div>
-            <label className="block text-[12px] text-zinc-400 mb-2">主题 / 场景</label>
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {TOPIC_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setTopic(preset)}
-                  className={`px-2.5 py-1 rounded-md text-[12px] border transition-colors cursor-pointer ${
-                    topic === preset
-                      ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-300'
-                      : 'bg-[#0D0E11] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
+          {/* Topic (Reading mode only, optional — Exam mode rotates diverse scenarios automatically) */}
+          {mode === 'reading' && (
+            <div>
+              <label className="block text-[12px] text-zinc-400 mb-2">
+                主题 / 场景（可选，留空自动混合多场景）
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {TOPIC_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setTopic((prev) => (prev === preset ? '' : preset))}
+                    className={`px-2.5 py-1 rounded-md text-[12px] border transition-colors cursor-pointer ${
+                      topic === preset
+                        ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-300'
+                        : 'bg-[#0D0E11] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={topic}
+                disabled={busy}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="留空随机切换高中常考场景，或手动指定如：图书馆借书、航班改签…"
+                className="w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-600 select-text"
+              />
             </div>
-            <input
-              type="text"
-              value={topic}
-              disabled={busy}
-              onChange={(e) => setTopic(e.target.value)}
-              placeholder="输入任意高中常考场景，例如：图书馆借书、航班改签、社团招新…"
-              className="w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-600 select-text"
-            />
-          </div>
+          )}
 
           {/* Difficulty */}
           <div>
@@ -241,7 +245,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
               <div>
                 <div className="text-[12.5px] text-zinc-200">同步生成配套选择题</div>
                 <div className="text-[11px] text-zinc-500 mt-0.5">
-                  按高考规范每段配 1–4 道 A/B/C 单选与解析，生成后直接进入沉浸式答题
+                  按高考规范每段配 1–4 道 A/B/C 单选与解析
                 </div>
               </div>
               <button
@@ -348,7 +352,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
                 </>
               ) : (
                 <>
-                  <span>{withQuiz ? '生成并开始答题' : '生成并填入'}</span>
+                  <span>{withQuiz ? '生成并预览' : '生成并填入'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}

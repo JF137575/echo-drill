@@ -15,13 +15,18 @@ import {
   X,
   Loader2,
   ListChecks,
+  Subtitles,
 } from 'lucide-react';
 import { ExamQuestion, KeyBindings, TTSSettings } from '../types';
-import { formatKeyCode, matchesKeyBinding } from '../utils/keymatch';
+import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker } from '../utils/tts';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
 import { ExamQuizStage } from './ExamQuizStage';
+import { ExamQuestionEditor } from './ExamQuestionEditor';
+import { formatExamQuestions, parseExamQuestionText } from '../utils/examQuestionText';
+import { AudioRhythmOrb } from './AudioRhythmOrb';
+import { LiveSubtitle } from './LiveSubtitle';
 
 export type SpeakerRole = 'W' | 'M' | 'default';
 
@@ -162,9 +167,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   onOpenPromptSettings,
 }) => {
   const [rawText, setRawText] = useState('');
+  const [questionText, setQuestionText] = useState('');
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [generatingQuestions, setGeneratingQuestions] = useState(false);
   const [questionGenError, setQuestionGenError] = useState<string | null>(null);
+  const [abandonOpen, setAbandonOpen] = useState(false);
   const [previewLineId, setPreviewLineId] = useState<string | null>(null);
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [sections, setSections] = useState<ExamSection[] | null>(null);
@@ -172,9 +179,13 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const [lineIdx, setLineIdx] = useState(0);
   const [phase, setPhase] = useState<ExamPhase>('ready');
   const [isPaused, setIsPaused] = useState(false);
+  const [showSubtitle, setShowSubtitle] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [countdownLabel, setCountdownLabel] = useState<string>('');
+  const [countdownProgress, setCountdownProgress] = useState<number | null>(null);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+  const playbackShortcut = formatPlaybackShortcut(keybindings.playPause);
+  const rewindShortcut = formatKeyCode(keybindings.rewind);
 
   // AI Format Converter mini-tool state
   const [formatterOpen, setFormatterOpen] = useState(false);
@@ -186,8 +197,15 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
   // Refs for rock-solid async playback & cancellation
   const runIdRef = useRef(0);
+  const previewRequestRef = useRef(0);
+  const questionRequestRef = useRef(0);
+  const abandonDialogRef = useRef<HTMLDialogElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const activeSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const previewSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const phaseRef = useRef<ExamPhase>('ready');
   const sectionIdxRef = useRef(0);
@@ -213,8 +231,47 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     [ttsSettings]
   );
 
+  const attachAnalyser = useCallback(
+    (audio: HTMLAudioElement): MediaElementAudioSourceNode | null => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+          analyserRef.current = null;
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        if (!analyserRef.current) {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          analyser.smoothingTimeConstant = 0.72;
+          analyser.connect(ctx.destination);
+          analyserRef.current = analyser;
+        }
+        const source = ctx.createMediaElementSource(audio);
+        source.connect(analyserRef.current);
+        return source;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
   // Stop any ongoing audio/timers cleanly
   const stopPreviewAudio = useCallback(() => {
+    previewRequestRef.current++;
+    if (previewSourceRef.current) {
+      try {
+        previewSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      previewSourceRef.current = null;
+    }
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       previewAudioRef.current.onended = null;
@@ -226,6 +283,14 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
   const abortPlayback = useCallback(() => {
     runIdRef.current++;
+    if (activeSourceRef.current) {
+      try {
+        activeSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      activeSourceRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -238,6 +303,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     }
     setIsSpeakingAudio(false);
     setCountdownLabel('');
+    setCountdownProgress(null);
     if (pauseResumeResolverRef.current) {
       const res = pauseResumeResolverRef.current;
       pauseResumeResolverRef.current = null;
@@ -245,10 +311,29 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     }
   }, [stopPreviewAudio]);
 
+  const handleResetToIntake = useCallback(() => {
+    questionRequestRef.current++;
+    setGeneratingQuestions(false);
+    setQuestionGenError(null);
+    setAbandonOpen(false);
+    abortPlayback();
+    setSections(null);
+    setSectionIdx(0);
+    setLineIdx(0);
+    setPhase('ready');
+    setIsPaused(false);
+    setShowTranscript(false);
+  }, [abortPlayback]);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       abortPlayback();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+      }
+      audioCtxRef.current = null;
+      analyserRef.current = null;
     };
   }, [abortPlayback]);
 
@@ -295,6 +380,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
         if (labelPrefix) {
           setCountdownLabel(`${labelPrefix} ${(remaining / 1000).toFixed(1)}s`);
+          setCountdownProgress(totalMs > 0 ? Math.max(0, Math.min(1, remaining / totalMs)) : 0);
         }
 
         const chunk = Math.min(step, remaining);
@@ -303,8 +389,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           remaining -= chunk;
         }
       }
+      if (runIdRef.current !== runId) return false;
       setCountdownLabel('');
-      return runIdRef.current === runId;
+      setCountdownProgress(null);
+      return true;
     },
     []
   );
@@ -319,10 +407,20 @@ export const ExamMode: React.FC<ExamModeProps> = ({
         return await new Promise<boolean>((resolve) => {
           const audio = new Audio(src);
           audioRef.current = audio;
+          const source = attachAnalyser(audio);
+          activeSourceRef.current = source;
 
           const finish = (ok: boolean) => {
+            if (activeSourceRef.current === source) {
+              try {
+                source?.disconnect();
+              } catch {
+                // ignore
+              }
+              activeSourceRef.current = null;
+            }
             if (audioRef.current === audio) audioRef.current = null;
-            setIsSpeakingAudio(false);
+            if (runIdRef.current === runId) setIsSpeakingAudio(false);
             resolve(ok && runIdRef.current === runId);
           };
 
@@ -356,20 +454,21 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(line.spokenText);
           utter.lang = 'en-US';
-          utter.onstart = () => setIsSpeakingAudio(true);
-          utter.onend = () => {
-            setIsSpeakingAudio(false);
-            resolve(runIdRef.current === runId);
+          utter.onstart = () => {
+            if (runIdRef.current === runId) setIsSpeakingAudio(true);
           };
-          utter.onerror = () => {
-            setIsSpeakingAudio(false);
-            resolve(runIdRef.current === runId);
+          const finish = () => {
+            const active = runIdRef.current === runId;
+            if (active) setIsSpeakingAudio(false);
+            resolve(active);
           };
+          utter.onend = finish;
+          utter.onerror = finish;
           window.speechSynthesis.speak(utter);
         });
       }
     },
-    [fetchAudioForLine]
+    [fetchAudioForLine, attachAnalyser]
   );
 
   /**
@@ -589,41 +688,55 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     async (line: ExamLine) => {
       handlePauseAudio();
       stopPreviewAudio();
+      const requestId = previewRequestRef.current;
       setPreviewLineId(line.id);
       try {
         const src = await fetchAudioForLine(line);
+        if (requestId !== previewRequestRef.current) return;
         const audio = new Audio(src);
         previewAudioRef.current = audio;
-        audio.onended = () => {
+        const source = attachAnalyser(audio);
+        previewSourceRef.current = source;
+        const cleanupPreview = () => {
+          if (previewSourceRef.current === source) {
+            try {
+              source?.disconnect();
+            } catch {
+              // ignore
+            }
+            previewSourceRef.current = null;
+          }
           if (previewAudioRef.current === audio) {
             previewAudioRef.current = null;
             setPreviewLineId(null);
           }
         };
-        audio.onerror = () => {
-          if (previewAudioRef.current === audio) {
-            previewAudioRef.current = null;
-            setPreviewLineId(null);
-          }
-        };
+        audio.onended = cleanupPreview;
+        audio.onerror = cleanupPreview;
         await audio.play();
       } catch {
-        setPreviewLineId(null);
+        if (requestId === previewRequestRef.current) stopPreviewAudio();
       }
     },
-    [fetchAudioForLine, handlePauseAudio, stopPreviewAudio]
+    [fetchAudioForLine, handlePauseAudio, stopPreviewAudio, attachAnalyser]
   );
 
-  const isAnyModalOpen = isModalOpen || generatorOpen || formatterOpen;
+  const isAnyModalOpen = isModalOpen || generatorOpen || formatterOpen || abandonOpen;
+
+  useEffect(() => {
+    if (abandonOpen) abandonDialogRef.current?.showModal();
+  }, [abandonOpen]);
+
+  const dismissAbandonDialog = () => {
+    abandonDialogRef.current?.close();
+    setAbandonOpen(false);
+  };
 
   // Soft-reset back to intake screen (preserving rawText & questions!) when double-clicking top Exam tab
   useEffect(() => {
     if (resetSignal === 0) return;
-    abortPlayback();
-    setSections(null);
-    setPhase('ready');
-    setIsPaused(false);
-  }, [resetSignal, abortPlayback]);
+    handleResetToIntake();
+  }, [resetSignal, handleResetToIntake]);
 
   // Auto-pause (without losing script, sections, or quiz answers) when switching away to another tab
   useEffect(() => {
@@ -640,64 +753,32 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     }
   }, [isActive, stopPreviewAudio]);
 
-  // Global rewind & instant single-line replay shortcuts (synced with Settings KeyBindings)
-  useEffect(() => {
-    const shouldRegister = Boolean(isActive && sections && !isAnyModalOpen);
-    void window.echoAPI.exam.setGlobalRewind(
-      shouldRegister,
-      keybindings.rewind,
-      keybindings.replay
-    );
-    if (!shouldRegister) return;
-
-    const unsubRewind = window.echoAPI.onGlobalExamRewind(() => {
-      handleRewindR();
-    });
-    const unsubReplayLine = window.echoAPI.onGlobalExamReplayLine(() => {
-      handleReplayLineCtrlR();
-    });
-
-    return () => {
-      unsubRewind();
-      unsubReplayLine();
-      void window.echoAPI.exam.setGlobalRewind(false);
-    };
-  }, [
-    isActive,
-    sections,
-    isAnyModalOpen,
-    keybindings.rewind,
-    keybindings.replay,
-    handleRewindR,
-    handleReplayLineCtrlR,
-  ]);
-
-  // Local keyboard shortcuts in Exam Mode: playPause, skip (section), Ctrl+skip (single line)
+  // Local keyboard shortcuts in Exam Mode
   useEffect(() => {
     if (!isActive || isAnyModalOpen || !sections) return;
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.repeat) return;
+    const skipCode = keybindings.skip.split('+').pop() || 'KeyK';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!document.hasFocus() || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('input, textarea, select'))) return;
 
-      if (matchesKeyBinding(e, keybindings.playPause)) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleTogglePlayPause();
-        return;
+      let action: (() => void) | undefined;
+      if (matchesKeyBinding(event, keybindings.replay)) {
+        action = handleReplayLineCtrlR;
+      } else if (matchesKeyBinding(event, keybindings.rewind)) {
+        action = handleRewindR;
+      } else if (matchesPlaybackShortcut(event, keybindings.playPause)) {
+        action = handleTogglePlayPause;
+      } else if (event.code === skipCode) {
+        action = event.ctrlKey || event.metaKey ? handleSkipLineCtrlK : handleSkipSectionK;
       }
+      if (!action) return;
 
-      const skipMain = keybindings.skip.split('+').pop() || 'KeyK';
-      if (e.code === skipMain) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.ctrlKey || e.metaKey) {
-          handleSkipLineCtrlK();
-        } else {
-          handleSkipSectionK();
-        }
-      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) action();
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -707,7 +788,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     isAnyModalOpen,
     sections,
     keybindings.playPause,
+    keybindings.replay,
+    keybindings.rewind,
     keybindings.skip,
+    handleReplayLineCtrlR,
+    handleRewindR,
     handleTogglePlayPause,
     handleSkipSectionK,
     handleSkipLineCtrlK,
@@ -715,26 +800,30 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
   const previewParsed = useMemo(() => parseExamScript(rawText), [rawText]);
 
-  const handleLoadScript = useCallback(
-    (overrideText?: string, overrideQuestions?: ExamQuestion[]) => {
-      const sourceText = overrideText ?? rawText;
-      const parsed = parseExamScript(sourceText);
-      if (parsed.length === 0) return;
-      abortPlayback();
-      const sourceQuestions = overrideQuestions ?? questions;
-      const validQuestions = sourceQuestions
-        .filter((q) => q.sectionIndex >= 0 && q.sectionIndex < parsed.length)
-        .map((q, idx) => ({ ...q, number: idx + 1 }));
-      setQuestions(validQuestions);
-      setSections(parsed);
-      setSectionIdx(0);
-      setLineIdx(0);
-      setPhase('ready');
-      setIsPaused(false);
-      setShowTranscript(false);
-    },
-    [rawText, questions, abortPlayback]
-  );
+  const questionDraft = useMemo(() => {
+    try {
+      const parsed = parseExamQuestionText(questionText);
+      const invalid = parsed.find((question) => question.sectionIndex >= previewParsed.length);
+      return {
+        questions: parsed,
+        error: invalid ? `第 ${invalid.number} 题指定的第 ${invalid.sectionIndex + 1} 段不在当前听力稿中。` : undefined,
+      };
+    } catch (error) {
+      return { questions: [], error: error instanceof Error ? error.message : '试题格式有误。' };
+    }
+  }, [questionText, previewParsed.length]);
+
+  const handleLoadScript = () => {
+    if (previewParsed.length === 0 || questionDraft.error) return;
+    abortPlayback();
+    setQuestions(questionDraft.questions);
+    setSections(previewParsed);
+    setSectionIdx(0);
+    setLineIdx(0);
+    setPhase('ready');
+    setIsPaused(false);
+    setShowTranscript(false);
+  };
 
   const handleResetPlayback = useCallback(() => {
     abortPlayback();
@@ -745,29 +834,25 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     setShowTranscript(false);
   }, [abortPlayback]);
 
-  const handleResetToIntake = () => {
-    abortPlayback();
-    setSections(null);
-    setPhase('ready');
-    setIsPaused(false);
-  };
-
-  const handleGenerateQuestionsForCurrent = async (enterAfter = false) => {
+  const handleGenerateQuestionsForCurrent = async () => {
     const targetText = rawText.trim();
     if (!targetText || generatingQuestions) return;
+    const requestId = ++questionRequestRef.current;
     setGeneratingQuestions(true);
     setQuestionGenError(null);
     try {
       const res = await window.echoAPI.llm.generateExamQuestions(targetText);
-      setQuestions(res.questions);
+      if (requestId !== questionRequestRef.current) return;
+      if (!res.questions.length) throw new Error('没有生成可用的题目，请重试。');
+      setQuestionText(formatExamQuestions(res.questions));
       soundEngine.playSubmit();
-      if (enterAfter) {
-        handleLoadScript(targetText, res.questions);
-      }
+      if (sections) handleResetToIntake();
     } catch (err: any) {
-      setQuestionGenError(err?.message || '配题失败，请检查模型连接');
+      if (requestId === questionRequestRef.current) {
+        setQuestionGenError(err?.message || '配题失败，请检查模型连接');
+      }
     } finally {
-      setGeneratingQuestions(false);
+      if (requestId === questionRequestRef.current) setGeneratingQuestions(false);
     }
   };
 
@@ -805,24 +890,16 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const handleApplyFormatted = () => {
     if (!formatterOutput.trim()) return;
     setRawText(formatterOutput);
-    setQuestions([]);
     setQuestionGenError(null);
     setFormatterOpen(false);
     soundEngine.playSubmit();
   };
 
-  const handleMaterialGenerated = (
-    text: string,
-    generatedQuestions?: ExamQuestion[],
-    autoEnter?: boolean
-  ) => {
+  const handleMaterialGenerated = (text: string, generatedQuestions?: ExamQuestion[]) => {
+    handleResetToIntake();
     setRawText(text);
-    const nextQuestions = generatedQuestions || [];
-    setQuestions(nextQuestions);
+    setQuestionText(formatExamQuestions(generatedQuestions ?? []));
     setQuestionGenError(null);
-    if (autoEnter && nextQuestions.length > 0) {
-      handleLoadScript(text, nextQuestions);
-    }
   };
 
   const generatorModal = (
@@ -839,13 +916,9 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   // 1. Intake View
   if (!sections) {
     const totalLines = previewParsed.reduce((sum, s) => sum + s.lines.length, 0);
-    const matchedQuestionCount = questions.filter(
-      (q) => q.sectionIndex >= 0 && q.sectionIndex < previewParsed.length
-    ).length;
-
     return (
-      <div className="flex-1 flex items-center justify-center px-6 py-4">
-        <div className="w-full max-w-2xl rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-4">
+        <div className="m-auto w-full max-w-2xl shrink-0 rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
           <div className="flex items-start justify-between gap-4 mb-4">
             <div>
               <h2 className="text-[16px] font-semibold text-zinc-100 tracking-tight">
@@ -860,6 +933,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={generatingQuestions}
                 onClick={() => setGeneratorOpen(true)}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/18 border border-emerald-500/25 text-[12px] text-emerald-300 transition-colors cursor-pointer"
               >
@@ -868,6 +942,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
               </button>
               <button
                 type="button"
+                disabled={generatingQuestions}
                 onClick={() => {
                   setFormatterOpen(true);
                   setFormatterCopied(false);
@@ -880,9 +955,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
               </button>
               <button
                 type="button"
+                disabled={generatingQuestions}
                 onClick={() => {
                   setRawText(SAMPLE_EXAM_TEXT);
-                  setQuestions(SAMPLE_EXAM_QUESTIONS);
+                  setQuestionText(formatExamQuestions(SAMPLE_EXAM_QUESTIONS));
                   setQuestionGenError(null);
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
@@ -893,12 +969,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           </div>
 
           <textarea
+            aria-label="听力原稿"
+            disabled={generatingQuestions}
             value={rawText}
-            onChange={(e) => {
-              const next = e.target.value;
-              setRawText(next);
-              if (!next.trim()) setQuestions([]);
-            }}
+            onChange={(e) => setRawText(e.target.value)}
             placeholder={`W: Hey Jim, are you still heading upstate?\nM: Actually, that fell through...\n$\nW: Next dialogue section...`}
             rows={9}
             className="w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3.5 py-3 text-[13.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-600 resize-none font-mono select-text transition-colors"
@@ -910,6 +984,13 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             </p>
           )}
 
+          <ExamQuestionEditor
+            text={questionText}
+            error={questionDraft.error}
+            disabled={generatingQuestions}
+            onChange={setQuestionText}
+          />
+
           <div className="mt-4 flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-2 text-[12px] text-zinc-500 tabular-nums">
               <span>
@@ -917,15 +998,16 @@ export const ExamMode: React.FC<ExamModeProps> = ({
                 <span className="text-zinc-300 font-mono">{previewParsed.length}</span> 段 ·{' '}
                 <span className="text-zinc-300 font-mono">{totalLines}</span> 句
               </span>
-              {matchedQuestionCount > 0 && (
+              {questionText.trim() && (
                 <>
-                  <span className="text-zinc-700">·</span>
-                  <span className="text-emerald-400/90">
-                    已配 <span className="font-mono">{matchedQuestionCount}</span> 题
-                  </span>
+                  {!questionDraft.error && (
+                    <span className="text-emerald-400/90">
+                      已识别 <span className="font-mono">{questionDraft.questions.length}</span> 题
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setQuestions([])}
+                    onClick={() => setQuestionText('')}
                     className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
                   >
                     清除题目
@@ -935,11 +1017,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {previewParsed.length > 0 && matchedQuestionCount === 0 && (
+              {previewParsed.length > 0 && !questionText.trim() && (
                 <button
                   type="button"
                   disabled={generatingQuestions}
-                  onClick={() => void handleGenerateQuestionsForCurrent(true)}
+                  onClick={() => void handleGenerateQuestionsForCurrent()}
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-50 border border-white/[0.09] text-[12.5px] text-zinc-200 transition-colors cursor-pointer disabled:cursor-wait"
                 >
                   {generatingQuestions ? (
@@ -950,7 +1032,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
                   ) : (
                     <>
                       <ListChecks className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>AI 配题并答题</span>
+                      <span>AI 配题</span>
                     </>
                   )}
                 </button>
@@ -958,11 +1040,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleLoadScript()}
-                disabled={previewParsed.length === 0 || generatingQuestions}
+                onClick={handleLoadScript}
+                disabled={previewParsed.length === 0 || Boolean(questionDraft.error) || generatingQuestions}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-[#07130E] font-medium text-[13px] transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
-                <span>{matchedQuestionCount > 0 ? '进入沉浸答题' : '进入实战台'}</span>
+                <span>{questionText.trim() ? '进入沉浸答题' : '进入实战台'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1094,20 +1176,58 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           isPaused={isPaused}
           isSpeakingAudio={isSpeakingAudio}
           countdownLabel={countdownLabel}
+          countdownProgress={countdownProgress}
+          playbackShortcut={playbackShortcut}
+          rewindShortcut={rewindShortcut}
+          analyserRef={analyserRef}
+          audioRef={audioRef}
           showTranscript={showTranscript}
           isInputBlocked={!isActive || isAnyModalOpen}
           previewLineId={previewLineId}
           onToggleTranscript={() => setShowTranscript((v) => !v)}
           onTogglePlayPause={handleTogglePlayPause}
-          onRewindR={handleRewindR}
           onSkipSectionK={handleSkipSectionK}
           onPlaySection={handlePlaySection}
           onPlaySingleLine={(ln) => void handlePlaySingleLine(ln)}
           onPauseAudio={handlePauseAudio}
           onResetPlayback={handleResetPlayback}
           onBackToEdit={handleResetToIntake}
+          onAbandon={() => setAbandonOpen(true)}
           onOpenGenerator={() => setGeneratorOpen(true)}
         />
+        {abandonOpen && (
+          <dialog
+            ref={abandonDialogRef}
+            aria-labelledby="abandon-exam-title"
+            aria-describedby="abandon-exam-description"
+            onCancel={(event) => {
+              event.preventDefault();
+              dismissAbandonDialog();
+            }}
+            className="m-auto w-full max-w-sm rounded-xl border border-white/[0.1] bg-[#14161B] p-5 text-zinc-100 backdrop:bg-black/65"
+          >
+            <h2 id="abandon-exam-title" className="text-[15px] font-semibold">放弃本次试题？</h2>
+            <p id="abandon-exam-description" className="mt-2 text-[13px] text-zinc-400">
+              本次答案会清空，听力稿和题目会保留。
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={dismissAbandonDialog}
+                className="cursor-pointer rounded-lg border border-white/[0.08] px-3 py-1.5 text-[12px] text-zinc-300 hover:bg-white/[0.06]"
+              >
+                继续答题
+              </button>
+              <button
+                type="button"
+                onClick={handleResetToIntake}
+                className="cursor-pointer rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-300 hover:bg-rose-500/20"
+              >
+                确认放弃
+              </button>
+            </div>
+          </dialog>
+        )}
         {generatorModal}
       </>
     );
@@ -1149,7 +1269,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             <button
               type="button"
               disabled={generatingQuestions}
-              onClick={() => void handleGenerateQuestionsForCurrent(false)}
+              onClick={() => void handleGenerateQuestionsForCurrent()}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 hover:bg-emerald-500/18 disabled:opacity-50 border border-emerald-500/25 text-emerald-300 transition-colors cursor-pointer disabled:cursor-wait"
             >
               {generatingQuestions ? (
@@ -1158,6 +1278,18 @@ export const ExamMode: React.FC<ExamModeProps> = ({
                 <ListChecks className="w-3.5 h-3.5" />
               )}
               <span>{generatingQuestions ? '正在配题…' : 'AI 配题'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSubtitle((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
+                showSubtitle
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-[#14161B] hover:bg-[#1B1E25] border-white/[0.08] text-zinc-300'
+              }`}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span>{showSubtitle ? '隐藏字幕' : '实时字幕'}</span>
             </button>
             <button
               type="button"
@@ -1185,10 +1317,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             style={{ width: `${progressPct}%` }}
           />
         </div>
+        {questionGenError && <p role="alert" className="text-[12px] text-amber-300">{questionGenError}</p>}
       </div>
 
       {/* Main Center Stage */}
-      <div className="flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-4 my-4 overflow-hidden">
+      <div className="relative flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-4 my-4 overflow-hidden">
         <div className="w-full max-w-xl rounded-xl bg-[#14161B] border border-white/[0.08] px-8 py-8 flex flex-col items-center gap-6">
           {/* Speaker & Phase Indicator */}
           <div className="flex items-center gap-2">
@@ -1208,44 +1341,22 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             <span className="text-[13px] text-zinc-400 tabular-nums">{statusText}</span>
           </div>
 
-          {/* Understated Audio Indicator / Finished Mark */}
+          {/* Audio Rhythm Orb / Finished Mark */}
           {phase === 'finished' ? (
             <div className="w-11 h-11 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Check className="w-5 h-5" />
             </div>
           ) : (
-            <div className="flex items-center justify-center gap-[5px] h-10">
-              {[
-                { h: 0.36, d: 0.94 },
-                { h: 0.7, d: 1.12 },
-                { h: 0.96, d: 0.86 },
-                { h: 0.58, d: 1.06 },
-                { h: 0.88, d: 0.92 },
-                { h: 0.44, d: 1.18 },
-                { h: 0.84, d: 0.88 },
-                { h: 0.52, d: 1.08 },
-                { h: 0.72, d: 0.96 },
-                { h: 0.36, d: 1.14 },
-              ].map((bar, i) => (
-                <span
-                  key={i}
-                  style={
-                    {
-                      height: `${Math.round(bar.h * 34)}px`,
-                      animationDelay: `${i * 70}ms`,
-                      '--wave-dur': `${bar.d}s`,
-                    } as React.CSSProperties
-                  }
-                  className={`w-[2.5px] rounded-full transition-colors duration-200 ${
-                    isSpeakingAudio && !isPaused
-                      ? 'bg-emerald-400/90 wave-bar'
-                      : phase === 'think_pause' || phase === 'section_chime_wait' || phase === 'intro_wait'
-                      ? 'bg-amber-400/65'
-                      : 'bg-zinc-700'
-                  }`}
-                />
-              ))}
-            </div>
+            <AudioRhythmOrb
+              analyserRef={analyserRef}
+              isSpeaking={isSpeakingAudio && !isPaused}
+              isPaused={isPaused}
+              phase={phase}
+              speaker={currentLine?.speaker ?? 'default'}
+              countdownProgress={countdownProgress}
+              playbackShortcut={playbackShortcut}
+              onClick={handleTogglePlayPause}
+            />
           )}
 
           {/* Primary Controls */}
@@ -1283,11 +1394,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
                 <button
                   type="button"
                   onClick={handleRewindR}
-                  title="按 R 回到本段响铃；在响铃等待期内再按一次退到上一段"
+                  title={`按 ${rewindShortcut} 回到本段响铃，等待期内再按一次退到上一段`}
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                 >
                   <SkipBack className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>回退段首 ({formatKeyCode(keybindings.rewind)})</span>
+                  <span>回退段首 ({rewindShortcut})</span>
                 </button>
                 {phase !== 'finished' && (
                   <button
@@ -1348,20 +1459,28 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             ))}
           </div>
         )}
+        {/* Cinema-style floating live subtitle at bottom of classic stage */}
+        <LiveSubtitle
+          visible={showSubtitle}
+          phase={phase}
+          isPaused={isPaused}
+          currentLine={currentLine}
+          audioRef={audioRef}
+        />
       </div>
 
       {/* Bottom Hint Bar */}
       <footer className="w-full max-w-4xl flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
         <span>
-          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.playPause)}</kbd> 播放 / 暂停
+          <kbd className="font-mono text-zinc-400">{playbackShortcut}</kbd> 播放 / 暂停
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.rewind)}</kbd> 全局回退段首
+          <kbd className="font-mono text-zinc-400">{rewindShortcut}</kbd> 回退段首
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 全局重播单句
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 重播单句
         </span>
         <span className="text-zinc-700">·</span>
         <span>

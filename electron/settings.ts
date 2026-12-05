@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     voiceW: 'en-US-JennyNeural',
     voiceM: 'en-US-GuyNeural',
     kokoro: { voice: 'af_heart', voiceW: 'af_bella', voiceM: 'am_michael' },
+    kokoroInstall: { packageSource: 'pypi', modelSource: 'github', modelMirrorUrl: '', useProxy: false },
     rate: 0,
     proxyUrl: '',
     examThinkPauseSec: 3.5,
@@ -78,6 +79,7 @@ export class SettingsStore {
         let needsSave = false;
         const extraFlags: Record<string, unknown> = {};
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
+        if (parsed._v4ExamDiverseMigrated) extraFlags._v4ExamDiverseMigrated = true;
         if (parsed._v4UnifiedKeysMigrated) extraFlags._v4UnifiedKeysMigrated = true;
 
         // Migrate legacy keybindings (v1/v2) to unified v4 keybindings across all modes
@@ -87,15 +89,17 @@ export class SettingsStore {
           needsSave = true;
         }
 
-        // Upgrade previous built-in examGenerate prompt (content-only) to unified script+questions schema
+        // Upgrade previous built-in examGenerate prompt to unified multi-scenario script+questions schema
         if (
-          !parsed._v3ExamQuizMigrated &&
+          !parsed._v4ExamDiverseMigrated &&
           typeof merged.prompts?.examGenerate === 'string' &&
-          !merged.prompts.examGenerate.includes('"questions"') &&
-          merged.prompts.examGenerate.includes('Do NOT include section headers')
+          !merged.prompts.examGenerate.includes('SCENARIO DIVERSITY') &&
+          (merged.prompts.examGenerate.includes('Do NOT include section headers') ||
+            merged.prompts.examGenerate.includes('matching the topic, CEFR'))
         ) {
           merged.prompts.examGenerate = DEFAULT_PROMPTS.examGenerate;
           extraFlags._v3ExamQuizMigrated = true;
+          extraFlags._v4ExamDiverseMigrated = true;
           needsSave = true;
         }
 

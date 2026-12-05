@@ -63,7 +63,8 @@ export interface PromptSettings {
 
 export type PromptKey = keyof PromptSettings;
 
-export type ExamOptionKey = 'A' | 'B' | 'C';
+export const EXAM_OPTION_KEYS = ['A', 'B', 'C'] as const;
+export type ExamOptionKey = (typeof EXAM_OPTION_KEYS)[number];
 
 export interface ExamQuestion {
   id: string;
@@ -78,7 +79,7 @@ export interface ExamQuestion {
 
 export interface MaterialGenerateRequest {
   mode: 'reading' | 'exam';
-  topic: string;
+  topic?: string;
   difficulty: 'a1_a2' | 'b1' | 'b1_b2' | 'b2';
   count: number;
   style: 'sentences' | 'dialogue' | 'long_dialogue' | 'monologue' | 'mixed';
@@ -96,10 +97,23 @@ export interface MaterialGenerateResult {
 
 export type TTSProviderName = 'edge_neural' | 'kokoro';
 
+export interface KokoroInstallSettings {
+  packageSource: 'pypi' | 'tuna';
+  modelSource: 'github' | 'huggingface' | 'custom';
+  modelMirrorUrl: string;
+  useProxy: boolean;
+}
+
+export interface KokoroGpuFallback {
+  gpu: string;
+  reason: 'unsupported_gpu' | 'unsupported_platform' | 'driver_unavailable' | 'cuda_provider_missing' | 'cuda_failed';
+  detail?: string;
+}
+
 export type KokoroStatus =
   | { state: 'not_installed' | 'installed' | 'starting' }
   | { state: 'installing'; progress?: number; stage?: string; detail?: string }
-  | { state: 'ready'; device: 'cpu' | 'cuda' }
+  | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
   | { state: 'error'; message: string };
 
 export interface TTSSettings {
@@ -108,6 +122,7 @@ export interface TTSSettings {
   voiceW: string;
   voiceM: string;
   kokoro: { voice: string; voiceW: string; voiceM: string };
+  kokoroInstall: KokoroInstallSettings;
   rate: number;
   proxyUrl: string;
   examThinkPauseSec: number;
@@ -220,15 +235,6 @@ export interface EchoAPI {
     status: () => Promise<{ buffered: number; isRefilling: boolean }>;
     clear: () => Promise<{ ok: boolean }>;
   };
-  exam: {
-    setGlobalRewind: (
-      enabled: boolean,
-      rewindCode?: string,
-      replayCode?: string
-    ) => Promise<{ ok: boolean; registered: boolean }>;
-  };
-  onGlobalExamRewind: (cb: () => void) => () => void;
-  onGlobalExamReplayLine: (cb: () => void) => () => void;
   onNativeMouseSideButton: (cb: (direction: 'back' | 'forward') => void) => () => void;
 }
 
