@@ -5,20 +5,22 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
-  Sparkles,
   ArrowRight,
-  CheckCircle2,
   SkipBack,
   SkipForward,
-  Wand2,
+  SlidersHorizontal,
+  FilePlus2,
   Copy,
   Check,
   X,
   Loader2,
+  ListChecks,
 } from 'lucide-react';
-import { TTSSettings } from '../types';
+import { ExamQuestion, TTSSettings } from '../types';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker } from '../utils/tts';
+import { MaterialGeneratorModal } from './MaterialGeneratorModal';
+import { ExamQuizStage } from './ExamQuizStage';
 
 export type SpeakerRole = 'W' | 'M' | 'default';
 
@@ -34,7 +36,7 @@ export interface ExamSection {
   lines: ExamLine[];
 }
 
-type ExamPhase =
+export type ExamPhase =
   | 'ready'
   | 'intro_wait'
   | 'section_chime_wait'
@@ -46,6 +48,8 @@ type ExamPhase =
 interface ExamModeProps {
   ttsSettings: TTSSettings;
   isModalOpen: boolean;
+  weaknessCount: number;
+  onOpenPromptSettings: () => void;
 }
 
 const SAMPLE_EXAM_TEXT = [
@@ -57,6 +61,48 @@ const SAMPLE_EXAM_TEXT = [
   '$',
   'Attention all passengers. The flight to Seattle has been moved to Gate 18 due to a minor schedule adjustment.',
 ].join('\n');
+
+const SAMPLE_EXAM_QUESTIONS: ExamQuestion[] = [
+  {
+    id: 'sample_q1',
+    sectionIndex: 0,
+    number: 1,
+    question: 'What will the man probably do this weekend?',
+    options: [
+      'Visit his uncle upstate.',
+      'Catch up with an old friend.',
+      'Go to a robotics expo downtown.',
+    ],
+    answer: 'C',
+    explanation: '男士原本计划看望叔叔或见高中老友，但两者都因故取消，最后买了市中心国际机器人展的门票。',
+    evidence:
+      'So I ended up grabbing a last-minute ticket for the international robotics expo downtown.',
+  },
+  {
+    id: 'sample_q2',
+    sectionIndex: 1,
+    number: 2,
+    question: 'Where should the woman get off to transfer?',
+    options: ['At Central Station.', 'At Platform No.4.', 'At the express terminal.'],
+    answer: 'B',
+    explanation: '男士表示这是不停中央车站的快车，女士需要在4号站台下车换乘慢车。',
+    evidence: "You'll need to get off at Platform No.4 and transfer to the local train.",
+  },
+  {
+    id: 'sample_q3',
+    sectionIndex: 2,
+    number: 3,
+    question: 'What is the announcement mainly about?',
+    options: [
+      'A boarding gate change.',
+      'A flight cancellation.',
+      'A luggage claim notice.',
+    ],
+    answer: 'A',
+    explanation: '广播通知飞往西雅图的航班因时刻微调改至18号登机口。',
+    evidence: 'The flight to Seattle has been moved to Gate 18 due to a minor schedule adjustment.',
+  },
+];
 
 const LINE_GAP_MS = 450;
 
@@ -102,8 +148,18 @@ export function parseExamScript(raw: string): ExamSection[] {
   return sections;
 }
 
-export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) => {
+export const ExamMode: React.FC<ExamModeProps> = ({
+  ttsSettings,
+  isModalOpen,
+  weaknessCount,
+  onOpenPromptSettings,
+}) => {
   const [rawText, setRawText] = useState('');
+  const [questions, setQuestions] = useState<ExamQuestion[]>([]);
+  const [generatingQuestions, setGeneratingQuestions] = useState(false);
+  const [questionGenError, setQuestionGenError] = useState<string | null>(null);
+  const [previewLineId, setPreviewLineId] = useState<string | null>(null);
+  const [generatorOpen, setGeneratorOpen] = useState(false);
   const [sections, setSections] = useState<ExamSection[] | null>(null);
   const [sectionIdx, setSectionIdx] = useState(0);
   const [lineIdx, setLineIdx] = useState(0);
@@ -124,6 +180,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
   // Refs for rock-solid async playback & cancellation
   const runIdRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const phaseRef = useRef<ExamPhase>('ready');
   const sectionIdxRef = useRef(0);
@@ -150,6 +207,16 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
   );
 
   // Stop any ongoing audio/timers cleanly
+  const stopPreviewAudio = useCallback(() => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
+      previewAudioRef.current = null;
+    }
+    setPreviewLineId(null);
+  }, []);
+
   const abortPlayback = useCallback(() => {
     runIdRef.current++;
     if (audioRef.current) {
@@ -158,6 +225,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
       audioRef.current.onerror = null;
       audioRef.current = null;
     }
+    stopPreviewAudio();
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -168,7 +236,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
       pauseResumeResolverRef.current = null;
       res();
     }
-  }, []);
+  }, [stopPreviewAudio]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -489,9 +557,61 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
     void runFromSection(sections, sIdx, 'none', lIdx);
   }, [sections, runFromSection]);
 
+  const handlePauseAudio = useCallback(() => {
+    if (phaseRef.current === 'ready' || phaseRef.current === 'finished') return;
+    if (!isPausedRef.current) {
+      isPausedRef.current = true;
+      setIsPaused(true);
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsSpeakingAudio(false);
+      }
+    }
+  }, []);
+
+  const handlePlaySection = useCallback(
+    (targetIdx: number) => {
+      if (!sections || sections.length === 0) return;
+      const clamped = Math.max(0, Math.min(sections.length - 1, targetIdx));
+      void runFromSection(sections, clamped, 'section_chime', 0);
+    },
+    [sections, runFromSection]
+  );
+
+  const handlePlaySingleLine = useCallback(
+    async (line: ExamLine) => {
+      handlePauseAudio();
+      stopPreviewAudio();
+      setPreviewLineId(line.id);
+      try {
+        const src = await fetchAudioForLine(line);
+        const audio = new Audio(src);
+        previewAudioRef.current = audio;
+        audio.onended = () => {
+          if (previewAudioRef.current === audio) {
+            previewAudioRef.current = null;
+            setPreviewLineId(null);
+          }
+        };
+        audio.onerror = () => {
+          if (previewAudioRef.current === audio) {
+            previewAudioRef.current = null;
+            setPreviewLineId(null);
+          }
+        };
+        await audio.play();
+      } catch {
+        setPreviewLineId(null);
+      }
+    },
+    [fetchAudioForLine, handlePauseAudio, stopPreviewAudio]
+  );
+
+  const isAnyModalOpen = isModalOpen || generatorOpen || formatterOpen;
+
   // Global R (section rewind) & Ctrl+R (instant single-line replay) shortcuts
   useEffect(() => {
-    const shouldRegister = Boolean(sections && !isModalOpen);
+    const shouldRegister = Boolean(sections && !isAnyModalOpen);
     void window.echoAPI.exam.setGlobalRewind(shouldRegister);
     if (!shouldRegister) return;
 
@@ -507,11 +627,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
       unsubReplayLine();
       void window.echoAPI.exam.setGlobalRewind(false);
     };
-  }, [sections, isModalOpen, handleRewindR, handleReplayLineCtrlR]);
+  }, [sections, isAnyModalOpen, handleRewindR, handleReplayLineCtrlR]);
 
   // Local keyboard shortcuts in Exam Mode: Space (start / pause / resume), K (skip section), Ctrl+K (skip single line)
   useEffect(() => {
-    if (isModalOpen || !sections) return;
+    if (isAnyModalOpen || !sections) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -538,27 +658,64 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isModalOpen, sections, handleTogglePlayPause, handleSkipSectionK, handleSkipLineCtrlK]);
+  }, [isAnyModalOpen, sections, handleTogglePlayPause, handleSkipSectionK, handleSkipLineCtrlK]);
 
   const previewParsed = useMemo(() => parseExamScript(rawText), [rawText]);
 
-  const handleLoadScript = () => {
-    const parsed = parseExamScript(rawText);
-    if (parsed.length === 0) return;
+  const handleLoadScript = useCallback(
+    (overrideText?: string, overrideQuestions?: ExamQuestion[]) => {
+      const sourceText = overrideText ?? rawText;
+      const parsed = parseExamScript(sourceText);
+      if (parsed.length === 0) return;
+      abortPlayback();
+      const sourceQuestions = overrideQuestions ?? questions;
+      const validQuestions = sourceQuestions
+        .filter((q) => q.sectionIndex >= 0 && q.sectionIndex < parsed.length)
+        .map((q, idx) => ({ ...q, number: idx + 1 }));
+      setQuestions(validQuestions);
+      setSections(parsed);
+      setSectionIdx(0);
+      setLineIdx(0);
+      setPhase('ready');
+      setIsPaused(false);
+      setShowTranscript(false);
+    },
+    [rawText, questions, abortPlayback]
+  );
+
+  const handleResetPlayback = useCallback(() => {
     abortPlayback();
-    setSections(parsed);
     setSectionIdx(0);
     setLineIdx(0);
     setPhase('ready');
     setIsPaused(false);
     setShowTranscript(false);
-  };
+  }, [abortPlayback]);
 
   const handleResetToIntake = () => {
     abortPlayback();
     setSections(null);
     setPhase('ready');
     setIsPaused(false);
+  };
+
+  const handleGenerateQuestionsForCurrent = async (enterAfter = false) => {
+    const targetText = rawText.trim();
+    if (!targetText || generatingQuestions) return;
+    setGeneratingQuestions(true);
+    setQuestionGenError(null);
+    try {
+      const res = await window.echoAPI.llm.generateExamQuestions(targetText);
+      setQuestions(res.questions);
+      soundEngine.playSubmit();
+      if (enterAfter) {
+        handleLoadScript(targetText, res.questions);
+      }
+    } catch (err: any) {
+      setQuestionGenError(err?.message || '配题失败，请检查模型连接');
+    } finally {
+      setGeneratingQuestions(false);
+    }
   };
 
   const handleRunFormatter = async () => {
@@ -595,29 +752,67 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
   const handleApplyFormatted = () => {
     if (!formatterOutput.trim()) return;
     setRawText(formatterOutput);
+    setQuestions([]);
+    setQuestionGenError(null);
     setFormatterOpen(false);
     soundEngine.playSubmit();
   };
 
+  const handleMaterialGenerated = (
+    text: string,
+    generatedQuestions?: ExamQuestion[],
+    autoEnter?: boolean
+  ) => {
+    setRawText(text);
+    const nextQuestions = generatedQuestions || [];
+    setQuestions(nextQuestions);
+    setQuestionGenError(null);
+    if (autoEnter && nextQuestions.length > 0) {
+      handleLoadScript(text, nextQuestions);
+    }
+  };
+
+  const generatorModal = (
+    <MaterialGeneratorModal
+      open={generatorOpen}
+      mode="exam"
+      weaknessCount={weaknessCount}
+      onClose={() => setGeneratorOpen(false)}
+      onGenerated={handleMaterialGenerated}
+      onOpenPromptSettings={onOpenPromptSettings}
+    />
+  );
+
   // 1. Intake View
   if (!sections) {
     const totalLines = previewParsed.reduce((sum, s) => sum + s.lines.length, 0);
+    const matchedQuestionCount = questions.filter(
+      (q) => q.sectionIndex >= 0 && q.sectionIndex < previewParsed.length
+    ).length;
 
     return (
       <div className="flex-1 flex items-center justify-center px-6 py-4">
-        <div className="w-full max-w-2xl rounded-[20px] bg-[#16181D] border border-white/[0.06] p-7 shadow-2xl shadow-black/40">
-          <div className="flex items-start justify-between gap-4 mb-5">
+        <div className="w-full max-w-2xl rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+          <div className="flex items-start justify-between gap-4 mb-4">
             <div>
-              <h2 className="text-[18px] font-semibold text-zinc-100 tracking-tight">
+              <h2 className="text-[16px] font-semibold text-zinc-100 tracking-tight">
                 实战听力导入
               </h2>
-              <p className="text-[13px] text-zinc-400 mt-1">
-                支持 <code className="text-emerald-300/90 font-mono">W:</code> 女声、
-                <code className="text-sky-300/90 font-mono">M:</code> 男声与无前缀默认音色；单独一行{' '}
-                <code className="text-amber-300/90 font-mono">$</code> 表示分段停顿并响起提示音。
+              <p className="text-[12.5px] text-zinc-400 mt-1">
+                <code className="text-emerald-300/90 font-mono">W:</code> 女声、
+                <code className="text-sky-300/90 font-mono">M:</code> 男声，单独一行{' '}
+                <code className="text-amber-300/90 font-mono">$</code> 分段并响起提示音。
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setGeneratorOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/18 border border-emerald-500/25 text-[12px] text-emerald-300 transition-colors cursor-pointer"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" />
+                生成材料与题目
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -625,17 +820,20 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                   setFormatterCopied(false);
                   setFormatterHint('');
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-[12px] text-emerald-300 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
               >
-                <Wand2 className="w-3.5 h-3.5" />
-                AI 格式转换
+                <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+                格式整理
               </button>
               <button
                 type="button"
-                onClick={() => setRawText(SAMPLE_EXAM_TEXT)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-[12px] text-zinc-300 transition-colors cursor-pointer"
+                onClick={() => {
+                  setRawText(SAMPLE_EXAM_TEXT);
+                  setQuestions(SAMPLE_EXAM_QUESTIONS);
+                  setQuestionGenError(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400/80" />
                 填入示例
               </button>
             </div>
@@ -643,80 +841,125 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
 
           <textarea
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setRawText(next);
+              if (!next.trim()) setQuestions([]);
+            }}
             placeholder={`W: Hey Jim, are you still heading upstate?\nM: Actually, that fell through...\n$\nW: Next dialogue section...`}
             rows={9}
-            className="w-full rounded-2xl bg-[#0D0E11] border border-white/[0.07] focus:border-emerald-500/40 focus:outline-none px-4 py-3.5 text-[14px] leading-relaxed text-zinc-100 placeholder:text-zinc-600 resize-none font-mono select-text transition-colors"
+            className="w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3.5 py-3 text-[13.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-600 resize-none font-mono select-text transition-colors"
           />
 
-          <div className="mt-5 flex items-center justify-between gap-4">
-            <div className="text-[12px] text-zinc-500">
-              已识别{' '}
-              <span className="text-zinc-300 font-mono">{previewParsed.length}</span> 段 ·{' '}
-              <span className="text-zinc-300 font-mono">{totalLines}</span> 句台词
+          {questionGenError && (
+            <p role="alert" className="mt-2.5 text-[12px] text-amber-300">
+              {questionGenError}
+            </p>
+          )}
+
+          <div className="mt-4 flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-2 text-[12px] text-zinc-500 tabular-nums">
+              <span>
+                已识别{' '}
+                <span className="text-zinc-300 font-mono">{previewParsed.length}</span> 段 ·{' '}
+                <span className="text-zinc-300 font-mono">{totalLines}</span> 句
+              </span>
+              {matchedQuestionCount > 0 && (
+                <>
+                  <span className="text-zinc-700">·</span>
+                  <span className="text-emerald-400/90">
+                    已配 <span className="font-mono">{matchedQuestionCount}</span> 题
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuestions([])}
+                    className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    清除题目
+                  </button>
+                </>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleLoadScript}
-              disabled={previewParsed.length === 0}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-[#09110D] font-semibold text-[13px] transition-all cursor-pointer disabled:cursor-not-allowed shadow-[0_0_20px_rgba(16,185,129,0.2)] disabled:shadow-none"
-            >
-              <span>进入实战台</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {previewParsed.length > 0 && matchedQuestionCount === 0 && (
+                <button
+                  type="button"
+                  disabled={generatingQuestions}
+                  onClick={() => void handleGenerateQuestionsForCurrent(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-50 border border-white/[0.09] text-[12.5px] text-zinc-200 transition-colors cursor-pointer disabled:cursor-wait"
+                >
+                  {generatingQuestions ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                      <span>正在配题…</span>
+                    </>
+                  ) : (
+                    <>
+                      <ListChecks className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>AI 配题并答题</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleLoadScript()}
+                disabled={previewParsed.length === 0 || generatingQuestions}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-[#07130E] font-medium text-[13px] transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>{matchedQuestionCount > 0 ? '进入沉浸答题' : '进入实战台'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* AI Exam Transcript Format Converter Modal */}
+        {/* Exam Transcript Format Converter Modal */}
         {formatterOpen && (
           <div
             onClick={() => setFormatterOpen(false)}
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-6"
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-4xl max-h-[86vh] rounded-[20px] bg-[#16181D] border border-white/[0.08] shadow-2xl flex flex-col overflow-hidden"
+              className="w-full max-w-4xl max-h-[86vh] rounded-xl bg-[#14161B] border border-white/[0.09] shadow-[0_20px_60px_rgba(0,0,0,0.6)] flex flex-col overflow-hidden"
             >
-              <div className="px-6 py-4 border-b border-white/[0.06] flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                    <Wand2 className="w-3.5 h-3.5" />
+              <div className="px-5 py-3.5 border-b border-white/[0.07] flex items-center justify-between">
+                <div>
+                  <div className="text-[14px] font-semibold text-zinc-100">
+                    听力文本格式整理
                   </div>
-                  <div>
-                    <div className="text-[14px] font-semibold text-zinc-100">
-                      AI 听力文本格式转换
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      自动去除 Text 1 / Text 2 等标题与噪声，插入 $ 分段并规范 W:/M: 前缀
-                    </div>
+                  <div className="text-[11.5px] text-zinc-500 mt-0.5">
+                    去除 Text 1 / Text 2 等标题噪声，自动插入 $ 分段并规范 W:/M: 前缀
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setFormatterOpen(false)}
-                  className="p-2 rounded-xl text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex flex-col gap-2">
-                  <label className="text-[12px] text-zinc-400">原始听力文本</label>
+              <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[12px] text-zinc-400">原始文本</label>
                   <textarea
                     value={formatterInput}
                     onChange={(e) => setFormatterInput(e.target.value)}
                     placeholder={`直接粘贴原始文本，例如：\nText 1\nW: Hey Jim...\nM: Actually...\n\nText 2\nW: Dad, it's already Thursday...`}
                     rows={12}
-                    className="flex-1 w-full rounded-2xl bg-[#0D0E11] border border-white/[0.07] focus:border-emerald-500/40 focus:outline-none px-4 py-3 text-[13px] leading-relaxed text-zinc-200 placeholder:text-zinc-600 resize-none font-mono select-text"
+                    className="flex-1 w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3.5 py-3 text-[13px] leading-relaxed text-zinc-200 placeholder:text-zinc-600 resize-none font-mono select-text"
                   />
                 </div>
 
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[12px] text-zinc-400">转换结果（可直接微调）</label>
+                    <label className="text-[12px] text-zinc-400">整理结果（可直接微调）</label>
                     {formatterHint && (
                       <span className="text-[11px] text-emerald-400/90">{formatterHint}</span>
                     )}
@@ -724,34 +967,34 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                   <textarea
                     value={formatterOutput}
                     onChange={(e) => setFormatterOutput(e.target.value)}
-                    placeholder="点击下方「开始转换」后，标准 W: / M: / $ 格式将显示在此处…"
+                    placeholder="点击下方「开始整理」后，标准 W: / M: / $ 格式将显示在此处…"
                     rows={12}
-                    className="flex-1 w-full rounded-2xl bg-[#0D0E11] border border-white/[0.07] focus:border-emerald-500/40 focus:outline-none px-4 py-3 text-[13px] leading-relaxed text-emerald-100/90 placeholder:text-zinc-600 resize-none font-mono select-text"
+                    className="flex-1 w-full rounded-lg bg-[#0D0E11] border border-white/[0.08] focus:border-emerald-500/50 focus:outline-none px-3.5 py-3 text-[13px] leading-relaxed text-emerald-100/90 placeholder:text-zinc-600 resize-none font-mono select-text"
                   />
                 </div>
               </div>
 
-              <div className="px-6 py-4 border-t border-white/[0.06] flex items-center justify-between gap-3">
+              <div className="px-5 py-3.5 border-t border-white/[0.07] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => void handleRunFormatter()}
                   disabled={!formatterInput.trim() || formatterBusy}
-                  className="flex items-center gap-2 px-5 py-2 rounded-2xl bg-white/[0.08] hover:bg-white/[0.13] disabled:opacity-40 border border-white/[0.1] text-[13px] font-medium text-zinc-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] disabled:opacity-40 border border-white/[0.1] text-[12.5px] font-medium text-zinc-100 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   {formatterBusy ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
                   ) : (
-                    <Wand2 className="w-4 h-4 text-emerald-400" />
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
                   )}
-                  <span>{formatterBusy ? '正在转换…' : '开始转换'}</span>
+                  <span>{formatterBusy ? '正在整理…' : '开始整理'}</span>
                 </button>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleCopyFormatted()}
                     disabled={!formatterOutput.trim()}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-40 border border-white/[0.08] text-[13px] text-zinc-200 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-40 border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
                     {formatterCopied ? (
                       <>
@@ -761,7 +1004,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>复制结果</span>
+                        <span>复制</span>
                       </>
                     )}
                   </button>
@@ -770,7 +1013,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                     type="button"
                     onClick={handleApplyFormatted}
                     disabled={!formatterOutput.trim()}
-                    className="flex items-center gap-1.5 px-5 py-2 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-[#09110D] font-semibold text-[13px] transition-all cursor-pointer disabled:cursor-not-allowed"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
                     <span>直接填入</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -780,11 +1023,44 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
             </div>
           </div>
         )}
+        {generatorModal}
       </div>
     );
   }
 
-  // 2. Exam Stage View
+  // 2A. Immersive Answering & Grading Stage (when questions are available)
+  if (questions.length > 0) {
+    return (
+      <>
+        <ExamQuizStage
+          sections={sections}
+          questions={questions}
+          sectionIdx={sectionIdx}
+          lineIdx={lineIdx}
+          phase={phase}
+          isPaused={isPaused}
+          isSpeakingAudio={isSpeakingAudio}
+          countdownLabel={countdownLabel}
+          showTranscript={showTranscript}
+          isInputBlocked={isAnyModalOpen}
+          previewLineId={previewLineId}
+          onToggleTranscript={() => setShowTranscript((v) => !v)}
+          onTogglePlayPause={handleTogglePlayPause}
+          onRewindR={handleRewindR}
+          onSkipSectionK={handleSkipSectionK}
+          onPlaySection={handlePlaySection}
+          onPlaySingleLine={(ln) => void handlePlaySingleLine(ln)}
+          onPauseAudio={handlePauseAudio}
+          onResetPlayback={handleResetPlayback}
+          onBackToEdit={handleResetToIntake}
+          onOpenGenerator={() => setGeneratorOpen(true)}
+        />
+        {generatorModal}
+      </>
+    );
+  }
+
+  // 2B. Classic Audio-Only Exam Stage View
   const currentSection = sections[sectionIdx] || sections[0];
   const currentLine = currentSection?.lines[lineIdx];
   const progressPct = Math.round(((sectionIdx + (phase === 'finished' ? 1 : 0)) / sections.length) * 100);
@@ -803,15 +1079,15 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
   })();
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-between px-8 pb-6 pt-2 overflow-hidden">
+    <div className="flex-1 flex flex-col items-center justify-between px-8 pb-5 pt-4 overflow-hidden">
       {/* Top Progress & Controls Bar */}
       <div className="w-full max-w-4xl flex flex-col gap-2.5">
         <div className="flex items-center justify-between text-[12px] text-zinc-500">
           <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/20 text-emerald-300/90 text-[11px]">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-medium">
               实战模式
             </span>
-            <span className="font-mono text-zinc-400">
+            <span className="font-mono text-zinc-400 tabular-nums">
               第 {Math.min(sectionIdx + 1, sections.length)} / {sections.length} 段
             </span>
           </div>
@@ -819,8 +1095,21 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={generatingQuestions}
+              onClick={() => void handleGenerateQuestionsForCurrent(false)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 hover:bg-emerald-500/18 disabled:opacity-50 border border-emerald-500/25 text-emerald-300 transition-colors cursor-pointer disabled:cursor-wait"
+            >
+              {generatingQuestions ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ListChecks className="w-3.5 h-3.5" />
+              )}
+              <span>{generatingQuestions ? '正在配题…' : 'AI 配题'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowTranscript((v) => !v)}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-zinc-300 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-zinc-300 transition-colors cursor-pointer"
             >
               {showTranscript ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               <span>{showTranscript ? '隐藏原稿' : '查看原稿'}</span>
@@ -828,7 +1117,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
             <button
               type="button"
               onClick={handleResetToIntake}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.04] transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               <span>重新导入</span>
@@ -836,56 +1125,70 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
           </div>
         </div>
 
-        {/* Rounded Section Progress Bar */}
-        <div className="h-1.5 rounded-full bg-[#16181D] border border-white/[0.04] overflow-hidden">
+        {/* Slim Section Progress Bar */}
+        <div className="h-[3px] rounded-full bg-white/[0.06] overflow-hidden">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-emerald-500/70 to-emerald-400 transition-all duration-300"
+            className="h-full rounded-full bg-emerald-500/85 transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
       </div>
 
       {/* Main Center Stage */}
-      <div className="flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-5 my-4 overflow-hidden">
-        <div className="w-full max-w-2xl rounded-[20px] bg-[#16181D]/95 border border-white/[0.07] px-8 py-9 shadow-2xl shadow-black/50 flex flex-col items-center gap-6">
-          {/* Speaker & Phase Pill */}
-          <div className="flex items-center gap-2.5">
+      <div className="flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-4 my-4 overflow-hidden">
+        <div className="w-full max-w-xl rounded-xl bg-[#14161B] border border-white/[0.08] px-8 py-8 flex flex-col items-center gap-6">
+          {/* Speaker & Phase Indicator */}
+          <div className="flex items-center gap-2">
             {phase === 'playing' && currentLine && (
               <span
-                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono border ${
+                className={`px-1.5 py-0.5 rounded text-[10.5px] font-mono border ${
                   currentLine.speaker === 'W'
-                    ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
                     : currentLine.speaker === 'M'
-                    ? 'bg-sky-500/12 border-sky-500/30 text-sky-300'
-                    : 'bg-white/[0.06] border-white/[0.1] text-zinc-300'
+                    ? 'bg-sky-500/10 border-sky-500/25 text-sky-300'
+                    : 'bg-white/[0.05] border-white/[0.1] text-zinc-300'
                 }`}
               >
                 {currentLine.speaker === 'default' ? 'DEFAULT' : currentLine.speaker}
               </span>
             )}
-            <span className="text-[13px] text-zinc-400">{statusText}</span>
+            <span className="text-[13px] text-zinc-400 tabular-nums">{statusText}</span>
           </div>
 
-          {/* Minimalist Waveform / Ready / Finished Emblem */}
+          {/* Understated Audio Indicator / Finished Mark */}
           {phase === 'finished' ? (
-            <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <CheckCircle2 className="w-7 h-7" />
+            <div className="w-11 h-11 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Check className="w-5 h-5" />
             </div>
           ) : (
-            <div className="flex items-center justify-center gap-1.5 h-12">
-              {[0.35, 0.7, 1, 0.6, 0.9, 0.45, 0.85, 0.5, 0.75, 0.4, 0.65, 0.3].map((h, i) => (
+            <div className="flex items-center justify-center gap-[5px] h-10">
+              {[
+                { h: 0.36, d: 0.94 },
+                { h: 0.7, d: 1.12 },
+                { h: 0.96, d: 0.86 },
+                { h: 0.58, d: 1.06 },
+                { h: 0.88, d: 0.92 },
+                { h: 0.44, d: 1.18 },
+                { h: 0.84, d: 0.88 },
+                { h: 0.52, d: 1.08 },
+                { h: 0.72, d: 0.96 },
+                { h: 0.36, d: 1.14 },
+              ].map((bar, i) => (
                 <span
                   key={i}
-                  style={{
-                    height: `${Math.round(h * 40)}px`,
-                    animationDelay: `${i * 80}ms`,
-                  }}
-                  className={`w-[3px] rounded-full transition-colors duration-300 ${
+                  style={
+                    {
+                      height: `${Math.round(bar.h * 34)}px`,
+                      animationDelay: `${i * 70}ms`,
+                      '--wave-dur': `${bar.d}s`,
+                    } as React.CSSProperties
+                  }
+                  className={`w-[2.5px] rounded-full transition-colors duration-200 ${
                     isSpeakingAudio && !isPaused
-                      ? 'bg-emerald-400/90 wave-bar shadow-[0_0_10px_rgba(52,211,153,0.45)]'
+                      ? 'bg-emerald-400/90 wave-bar'
                       : phase === 'think_pause' || phase === 'section_chime_wait' || phase === 'intro_wait'
-                      ? 'bg-amber-400/60'
-                      : 'bg-zinc-600/60'
+                      ? 'bg-amber-400/65'
+                      : 'bg-zinc-700'
                   }`}
                 />
               ))}
@@ -893,30 +1196,30 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
           )}
 
           {/* Primary Controls */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleTogglePlayPause}
-              className="flex items-center gap-2 px-6 py-2.5 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 text-[#09110D] font-semibold text-[13px] transition-all cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.2)]"
+              className="flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[13px] transition-colors cursor-pointer"
             >
               {phase === 'ready' ? (
                 <>
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>开始实战播放</span>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>开始播放</span>
                 </>
               ) : phase === 'finished' ? (
                 <>
-                  <RotateCcw className="w-4 h-4" />
-                  <span>重新播放全部</span>
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>重新播放</span>
                 </>
               ) : isPaused ? (
                 <>
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play className="w-3.5 h-3.5 fill-current" />
                   <span>继续播放</span>
                 </>
               ) : (
                 <>
-                  <Pause className="w-4 h-4 fill-current" />
+                  <Pause className="w-3.5 h-3.5 fill-current" />
                   <span>暂停</span>
                 </>
               )}
@@ -928,9 +1231,9 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                   type="button"
                   onClick={handleRewindR}
                   title="按 R 回到本段响铃；在响铃等待期内再按一次退到上一段"
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-[13px] text-zinc-200 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                 >
-                  <SkipBack className="w-4 h-4 text-zinc-400" />
+                  <SkipBack className="w-3.5 h-3.5 text-zinc-400" />
                   <span>回退段首 (R)</span>
                 </button>
                 {phase !== 'finished' && (
@@ -938,10 +1241,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                     type="button"
                     onClick={handleSkipSectionK}
                     title="按 K 跳过当前段，直接进入下一段"
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-[13px] text-zinc-200 transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                   >
                     <span>跳过本段 (K)</span>
-                    <SkipForward className="w-4 h-4 text-zinc-400" />
+                    <SkipForward className="w-3.5 h-3.5 text-zinc-400" />
                   </button>
                 )}
               </>
@@ -951,14 +1254,12 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
 
         {/* Optional Collapsible Transcript Drawer */}
         {showTranscript && (
-          <div className="w-full max-w-2xl max-h-[220px] overflow-y-auto rounded-2xl bg-[#16181D]/85 border border-white/[0.06] p-4 space-y-3 select-text">
+          <div className="w-full max-w-xl max-h-[220px] overflow-y-auto rounded-xl bg-[#14161B] border border-white/[0.08] divide-y divide-white/[0.06] select-text">
             {sections.map((sec) => (
               <div
                 key={sec.index}
-                className={`rounded-xl p-3 border transition-colors ${
-                  sec.index === sectionIdx
-                    ? 'bg-emerald-500/[0.06] border-emerald-500/25'
-                    : 'bg-[#0D0E11]/70 border-white/[0.04]'
+                className={`px-4 py-3 transition-colors ${
+                  sec.index === sectionIdx ? 'bg-emerald-500/[0.05]' : ''
                 }`}
               >
                 <div className="text-[10px] font-mono text-zinc-500 mb-1.5">
@@ -971,15 +1272,15 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
                       <p
                         key={ln.id}
                         className={`text-[13px] leading-relaxed ${
-                          isCurrent ? 'text-emerald-200' : 'text-zinc-300'
+                          isCurrent ? 'text-emerald-300' : 'text-zinc-300'
                         }`}
                       >
                         {ln.speaker !== 'default' && (
                           <span
-                            className={`inline-block mr-2 px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                            className={`inline-block mr-2 px-1.5 py-0.5 rounded text-[10px] font-mono ${
                               ln.speaker === 'W'
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-sky-500/15 text-sky-300'
+                                ? 'bg-emerald-500/12 text-emerald-300'
+                                : 'bg-sky-500/12 text-sky-300'
                             }`}
                           >
                             {ln.speaker}:
@@ -997,17 +1298,17 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
       </div>
 
       {/* Bottom Hint Bar */}
-      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500/90">
+      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500">
         <span>
-          <kbd className="font-mono text-zinc-400">Space</kbd> 开始 / 暂停 / 继续
+          <kbd className="font-mono text-zinc-400">Space</kbd> 播放 / 暂停
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">R</kbd> 全局回退段首
+          <kbd className="font-mono text-zinc-400">R</kbd> 回退段首
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">Ctrl+R</kbd> 全局瞬时重播单句
+          <kbd className="font-mono text-zinc-400">Ctrl+R</kbd> 重播单句
         </span>
         <span className="text-zinc-700">·</span>
         <span>
@@ -1017,11 +1318,8 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
         <span>
           <kbd className="font-mono text-zinc-400">Ctrl+K</kbd> 跳过单句
         </span>
-        <span className="text-zinc-700">·</span>
-        <span>
-          <kbd className="font-mono text-zinc-400">$</kbd> 自动思考停顿 + 分段提示音
-        </span>
       </footer>
+      {generatorModal}
     </div>
   );
 };

@@ -2,34 +2,8 @@ import { LocalDatabase } from '../db';
 import { TTSManager } from '../tts/ttsManager';
 import { AppSettings, DrillItem, SemanticUnit, SynthesisSessionConfig, WeaknessItem } from '../types';
 import { alignUnitsToSentence, fallbackParseSentence, sanitizeOverMergedUnits } from './parser';
+import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
-
-const SYNTHESIS_SYSTEM_PROMPT = `You are a native English listening coach creating natural, authentic spoken-style English sentences for auditory comprehension drills.
-
-Your task:
-1. Create ONE natural, idiomatic English sentence (10-18 words, realistic everyday / workplace / conversational / film-dialogue tone) that naturally uses the REQUIRED target word or phrase.
-2. NEVER reuse or closely paraphrase the user's previous example sentences. Create a completely fresh scenario, subject, and context so the learner must genuinely recognize the sound rather than guess from memory.
-3. In the SAME JSON response, segment the sentence into ordered semantic units:
-   - STRICT PHRASE GRANULARITY (2–4 WORDS MAX): Merge ONLY genuine fixed collocations, phrasal verbs, prepositional phrases, or 2-word proper nouns (e.g. "the way to", "a bunch of", "turn out to be", "Mavis Street").
-   - NEVER merge an entire sentence, full clause, or subject+verb+object (like "Can you tell me the way to Mavis Street") into one single unit! Keep pronouns, auxiliary verbs, and ordinary words as separate word units.
-   - Keep numbered codes/abbreviations intact (e.g. "No.4", "Mr.", "U.S.").
-   - Give concise contextual Chinese meanings (2-6 chars) for every unit.
-4. Make sure the target word/phrase appears as a unit whose "normalized" matches the target (lowercase).
-
-Return STRICT JSON ONLY:
-{
-  "sentence": "The full natural English sentence here.",
-  "units": [
-    {
-      "surface": "exact substring",
-      "normalized": "base form lowercase",
-      "unit_type": "word | phrase",
-      "pos": "n. | v. | adj. | adv. | prep. | pron. | phr.",
-      "meaning": "简洁语境中文释义",
-      "group_id": null
-    }
-  ]
-}`;
 
 export class SynthesisEngine {
   private queue: DrillItem[] = [];
@@ -160,7 +134,7 @@ export class SynthesisEngine {
       const resp = await callLLMJson<{ sentence?: string; units?: any[] }>(
         settings.llm,
         [
-          { role: 'system', content: SYNTHESIS_SYSTEM_PROMPT },
+          { role: 'system', content: resolvePrompt(settings.prompts?.synthesis, DEFAULT_PROMPTS.synthesis) },
           { role: 'user', content: userPrompt },
         ],
         { temperature: 0.8, timeoutMs: 60000 }

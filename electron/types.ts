@@ -54,10 +54,52 @@ export interface LLMSettings {
   apiModel: string;
 }
 
+export interface PromptSettings {
+  readingGenerate: string;
+  examGenerate: string;
+  synthesis: string;
+  parse: string;
+  examFormat: string;
+}
+
+export type PromptKey = keyof PromptSettings;
+
+export type ExamOptionKey = 'A' | 'B' | 'C';
+
+export interface ExamQuestion {
+  id: string;
+  sectionIndex: number;
+  number: number;
+  question: string;
+  options: [string, string, string];
+  answer: ExamOptionKey;
+  explanation: string;
+  evidence?: string;
+}
+
+export interface MaterialGenerateRequest {
+  mode: 'reading' | 'exam';
+  topic: string;
+  difficulty: 'a1_a2' | 'b1' | 'b1_b2' | 'b2';
+  count: number;
+  style: 'sentences' | 'dialogue' | 'long_dialogue' | 'monologue' | 'mixed';
+  includeWeaknesses?: boolean;
+  includeQuestions?: boolean;
+  extraInstruction?: string;
+}
+
+export interface MaterialGenerateResult {
+  text: string;
+  itemCount: number;
+  usedWeaknesses: string[];
+  questions?: ExamQuestion[];
+}
+
 export type TTSProviderName = 'edge_neural' | 'kokoro';
 
 export type KokoroStatus =
-  | { state: 'not_installed' | 'installing' | 'installed' | 'starting' }
+  | { state: 'not_installed' | 'installed' | 'starting' }
+  | { state: 'installing'; progress?: number; stage?: string; detail?: string }
   | { state: 'ready'; device: 'cpu' | 'cuda' }
   | { state: 'error'; message: string };
 
@@ -75,6 +117,7 @@ export interface TTSSettings {
 
 export interface AppSettings {
   llm: LLMSettings;
+  prompts: PromptSettings;
   tts: TTSSettings;
   keybindings: KeyBindings;
   sound: SoundSettings;

@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { AppSettings } from './types';
+import { DEFAULT_PROMPTS } from './llm/prompts';
+import { AppSettings, PromptKey } from './types';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   llm: {
@@ -13,6 +14,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     apiKey: '',
     apiModel: 'gpt-4o-mini',
   },
+  prompts: { ...DEFAULT_PROMPTS },
   tts: {
     provider: 'edge_neural',
     voice: 'en-US-AriaNeural',
@@ -73,13 +75,35 @@ export class SettingsStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw);
         const merged = deepMerge(DEFAULT_SETTINGS, parsed);
+        let needsSave = false;
+        const extraFlags: Record<string, unknown> = {};
+        if (parsed._v2Migrated) extraFlags._v2Migrated = true;
+        if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
+
         // Migrate v1 default (Enter + mouseSideSubmit) to v2 default (Space for both reveal & next)
         if (!parsed._v2Migrated && parsed?.keybindings?.submit === 'Enter') {
           merged.keybindings.submit = 'Space';
           merged.keybindings.mouseSideSubmit = false;
+          extraFlags._v2Migrated = true;
+          needsSave = true;
+        }
+
+        // Upgrade previous built-in examGenerate prompt (content-only) to unified script+questions schema
+        if (
+          !parsed._v3ExamQuizMigrated &&
+          typeof merged.prompts?.examGenerate === 'string' &&
+          !merged.prompts.examGenerate.includes('"questions"') &&
+          merged.prompts.examGenerate.includes('Do NOT include section headers')
+        ) {
+          merged.prompts.examGenerate = DEFAULT_PROMPTS.examGenerate;
+          extraFlags._v3ExamQuizMigrated = true;
+          needsSave = true;
+        }
+
+        if (needsSave) {
           fs.writeFileSync(
             this.filePath,
-            JSON.stringify({ ...merged, _v2Migrated: true }, null, 2),
+            JSON.stringify({ ...merged, ...extraFlags }, null, 2),
             'utf-8'
           );
         }
@@ -109,5 +133,14 @@ export class SettingsStore {
 
   resetKeybindings(): AppSettings {
     return this.update({ keybindings: structuredClone(DEFAULT_SETTINGS.keybindings) });
+  }
+
+  resetPrompts(key?: PromptKey): AppSettings {
+    if (key) {
+      return this.update({
+        prompts: { ...this.cache.prompts, [key]: DEFAULT_PROMPTS[key] },
+      });
+    }
+    return this.update({ prompts: { ...DEFAULT_PROMPTS } });
   }
 }

@@ -1,11 +1,25 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppSettings, SubmitResultPayload } from './types';
+import { AppSettings, MaterialGenerateRequest, PromptKey, SubmitResultPayload } from './types';
 
 const api = {
+  window: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    onMaximizedChange: (cb: (maximized: boolean) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) => cb(maximized);
+      ipcRenderer.on('window-maximized-changed', handler);
+      return () => {
+        ipcRenderer.removeListener('window-maximized-changed', handler);
+      };
+    },
+  },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
     resetKeybindings: () => ipcRenderer.invoke('settings:resetKeybindings'),
+    resetPrompts: (key?: PromptKey) => ipcRenderer.invoke('settings:resetPrompts', key),
   },
   llm: {
     listOllamaModels: (baseUrl?: string) => ipcRenderer.invoke('llm:listOllamaModels', baseUrl),
@@ -13,6 +27,10 @@ const api = {
     stopOllama: () => ipcRenderer.invoke('llm:stopOllama'),
     parseSentence: (sentence: string) => ipcRenderer.invoke('llm:parseSentence', sentence),
     formatExamScript: (rawText: string) => ipcRenderer.invoke('llm:formatExamScript', rawText),
+    generateMaterial: (req: MaterialGenerateRequest) =>
+      ipcRenderer.invoke('llm:generateMaterial', req),
+    generateExamQuestions: (scriptText: string) =>
+      ipcRenderer.invoke('llm:generateExamQuestions', scriptText),
   },
   tts: {
     listVoices: () => ipcRenderer.invoke('tts:listVoices'),

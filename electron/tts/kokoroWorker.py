@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.request
 import wave
 from contextlib import nullcontext, redirect_stdout
@@ -21,19 +22,45 @@ ASSETS = {
 
 
 def download_assets(directory):
-    for name, expected in ASSETS.items():
+    total_files = len(ASSETS)
+
+    def emit(name, index, downloaded, total, cached=False):
+        payload = {
+            "type": "progress",
+            "file": name,
+            "index": index,
+            "totalFiles": total_files,
+            "downloaded": downloaded,
+            "total": total,
+            "cached": cached,
+        }
+        print(json.dumps(payload), flush=True)
+
+    for index, (name, expected) in enumerate(ASSETS.items()):
         destination = directory / name
         if destination.is_file():
             with destination.open("rb") as saved:
                 if hashlib.file_digest(saved, "sha256").hexdigest() == expected:
+                    size = destination.stat().st_size
+                    emit(name, index, size, size, cached=True)
                     continue
         temporary = destination.with_suffix(".part")
         digest = hashlib.sha256()
         try:
             with urllib.request.urlopen(RELEASE + name, timeout=60) as source, temporary.open("wb") as output:
-                while chunk := source.read(1024 * 1024):
+                total = int(source.headers.get("Content-Length") or 0)
+                downloaded = 0
+                last_emit = 0.0
+                emit(name, index, 0, total)
+                while chunk := source.read(256 * 1024):
                     digest.update(chunk)
                     output.write(chunk)
+                    downloaded += len(chunk)
+                    now = time.monotonic()
+                    if now - last_emit >= 0.15:
+                        emit(name, index, downloaded, total)
+                        last_emit = now
+                emit(name, index, downloaded, total or downloaded)
             if digest.hexdigest() != expected:
                 raise ValueError(f"Kokoro asset checksum mismatch: {name}")
             temporary.replace(destination)

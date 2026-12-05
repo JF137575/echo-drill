@@ -493,44 +493,44 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     : `鼠标侧键 / ${formatKeyCode(keybindings.submit)}`;
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-between px-8 pb-6 pt-2 overflow-hidden">
+    <div className="flex-1 flex flex-col items-center justify-between px-8 pb-5 pt-4 overflow-hidden">
       {/* Subtle top context indicator */}
       <div className="w-full max-w-4xl flex items-center justify-between text-[12px] text-zinc-500 h-7">
         <div className="flex items-center gap-2">
           {item.mode === 'synthesis' ? (
-            <span className="px-2.5 py-1 rounded-xl bg-emerald-500/[0.08] border border-emerald-500/20 text-emerald-300/90 text-[11px]">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-medium">
               造句强化
             </span>
           ) : (
-            <span className="px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.06] text-zinc-400 text-[11px]">
+            <span className="px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.07] text-zinc-400 text-[11px]">
               读句精听
             </span>
           )}
           {item.speaker && item.speaker !== 'default' && (
             <span
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-mono border ${
+              className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
                 item.speaker === 'W'
-                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-                  : 'bg-sky-500/12 border-sky-500/30 text-sky-300'
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                  : 'bg-sky-500/10 border-sky-500/25 text-sky-300'
               }`}
             >
               {item.speaker}
             </span>
           )}
           {item.mode === 'synthesis' && voiceId && (
-            <span className="px-2 py-0.5 rounded-lg bg-white/[0.04] border border-white/[0.06] text-[10px] font-mono text-zinc-400">
+            <span className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-[10px] font-mono text-zinc-400">
               {voiceId.replace(/^en-[A-Z]{2}-/, '').replace(/Neural$/, '')}
             </span>
           )}
-          {bufferHint && <span className="text-zinc-600 text-[11px]">{bufferHint}</span>}
-          {audioError && <span className="text-amber-400/80 text-[11px]">{audioError}</span>}
+          {bufferHint && <span className="text-zinc-500 text-[11px] tabular-nums">{bufferHint}</span>}
+          {audioError && <span className="text-amber-400/85 text-[11px]">{audioError}</span>}
         </div>
 
         {onExitReading && (
           <button
             type="button"
             onClick={onExitReading}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.04] transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
             <span>{exitLabel || '重新导入'}</span>
@@ -541,41 +541,52 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       {/* Main Center Stage */}
       <div className="flex-1 w-full max-w-4xl flex items-center justify-center my-4">
         {phase === 'masked' ? (
-          <div className="animate-mask-enter group relative w-full max-w-2xl min-h-[190px] rounded-[20px] bg-[#181B22]/90 backdrop-blur-md border border-white/[0.08] shadow-2xl shadow-black/50 flex flex-col items-center justify-center gap-5 px-8 py-10 transition-all duration-300">
-            {/* Minimalist waveform visual */}
-            <div className="flex items-center justify-center gap-1.5 h-10">
-              {[0.4, 0.75, 1, 0.65, 0.9, 0.5, 0.85, 0.45, 0.7, 0.35].map((h, i) => (
+          <div className="animate-mask-enter w-full max-w-xl min-h-[176px] rounded-xl bg-[#14161B] border border-white/[0.08] flex flex-col items-center justify-center gap-5 px-8 py-9">
+            {/* Understated audio activity indicator */}
+            <div className="flex items-center justify-center gap-[5px] h-9">
+              {[
+                { h: 0.38, d: 0.92 },
+                { h: 0.72, d: 1.14 },
+                { h: 0.95, d: 0.86 },
+                { h: 0.62, d: 1.08 },
+                { h: 0.88, d: 0.96 },
+                { h: 0.48, d: 1.18 },
+                { h: 0.82, d: 0.9 },
+                { h: 0.56, d: 1.04 },
+                { h: 0.34, d: 1.12 },
+              ].map((bar, i) => (
                 <span
                   key={i}
-                  style={{
-                    height: `${Math.round(h * 34)}px`,
-                    animationDelay: `${i * 90}ms`,
-                  }}
-                  className={`w-[3px] rounded-full transition-colors duration-300 ${
-                    isPlayingAudio
-                      ? 'bg-emerald-400/85 wave-bar shadow-[0_0_10px_rgba(52,211,153,0.45)]'
-                      : 'bg-zinc-600/70'
+                  style={
+                    {
+                      height: `${Math.round(bar.h * 30)}px`,
+                      animationDelay: `${i * 75}ms`,
+                      '--wave-dur': `${bar.d}s`,
+                    } as React.CSSProperties
+                  }
+                  className={`w-[2.5px] rounded-full transition-colors duration-200 ${
+                    isPlayingAudio ? 'bg-emerald-400/90 wave-bar' : 'bg-zinc-700'
                   }`}
                 />
               ))}
             </div>
 
-            <div className="flex items-center gap-3 text-[13px] text-zinc-400">
+            <div className="flex items-center gap-3 text-[12.5px] text-zinc-400">
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   void playAudio();
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-zinc-300 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-200 transition-colors cursor-pointer"
               >
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400/80" />
-                <span>按 {formatKeyCode(keybindings.replay)} 重播</span>
+                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>重播 ({formatKeyCode(keybindings.replay)})</span>
               </button>
-              <span className="text-zinc-600">·</span>
+              <span className="text-zinc-700">·</span>
               <span className="text-zinc-400">
                 按{' '}
-                <kbd className="px-2 py-0.5 rounded-lg bg-white/[0.06] border border-white/[0.08] text-zinc-200 font-mono text-[11px]">
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-zinc-200 font-mono text-[11px]">
                   {formatKeyCode(keybindings.reveal)}
                 </kbd>{' '}
                 揭示原句
@@ -585,16 +596,16 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         ) : (
           <div
             onContextMenu={(e) => e.preventDefault()}
-            className="animate-reveal w-full rounded-[20px] bg-[#16181D]/90 border border-white/[0.06] px-8 py-9 shadow-2xl shadow-black/40"
+            className="animate-reveal w-full px-2 py-4"
           >
-            {/* Semantic Units Flow */}
-            <div className="flex flex-wrap items-start justify-center gap-x-2.5 gap-y-5 leading-none">
+            {/* Semantic Units Flow — directly on the open canvas */}
+            <div className="flex flex-wrap items-start justify-center gap-x-1.5 gap-y-4 leading-none py-4">
               {item.units.map((unit) => {
                 if (unit.isPunctuation) {
                   return (
                     <span
                       key={unit.id}
-                      className="text-[26px] font-normal text-zinc-500 self-start pt-2.5 -ml-1.5 mr-0.5 pointer-events-none"
+                      className="text-[26px] font-normal text-zinc-500 self-start pt-1.5 -ml-1 mr-0.5 pointer-events-none"
                     >
                       {unit.surface}
                     </span>
@@ -622,19 +633,19 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                       if (myHoverKey) setHoveredGroupKey(null);
                     }}
                     className={[
-                      'group relative flex flex-col items-center px-3 py-2 rounded-2xl border transition-all duration-150 cursor-pointer',
+                      'group relative flex flex-col items-center px-2.5 py-1.5 rounded-lg border transition-colors duration-100 cursor-pointer',
                       isPreviewing
-                        ? 'bg-teal-500/20 border-teal-400/70 text-teal-200 shadow-[0_0_16px_rgba(45,212,191,0.3)]'
+                        ? 'bg-teal-500/15 border-teal-400/60 text-teal-200'
                         : isSelected
                         ? 'unit-selected'
                         : isPhrase
-                        ? 'bg-white/[0.035] border-white/[0.09] hover:bg-white/[0.06] hover:border-white/[0.16]'
+                        ? 'bg-white/[0.025] border-white/[0.08] hover:bg-white/[0.055] hover:border-white/[0.15]'
                         : 'bg-transparent border-transparent hover:bg-white/[0.04] hover:border-white/[0.08]',
                       isGroupHovered && !isSelected && !isPreviewing
                         ? 'border-emerald-400/35 bg-emerald-500/[0.06]'
                         : '',
                       isGroupHovered && customGid
-                        ? 'ring-1 ring-teal-300/60'
+                        ? 'ring-1 ring-teal-400/50'
                         : '',
                     ].join(' ')}
                   >
@@ -642,14 +653,14 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                     {customGroupNum !== undefined && !isPreviewing && (
                       <span
                         title="右键自定义词组（左键点击或划过可取消并拆开）"
-                        className="absolute -top-2 -right-1.5 px-1.5 py-0.5 rounded-full bg-teal-500/25 border border-teal-400/50 text-[9px] font-mono text-teal-200 leading-none"
+                        className="absolute -top-2 -right-1 px-1 py-0.5 rounded bg-[#14161B] border border-teal-400/50 text-[9px] font-mono text-teal-300 leading-none"
                       >
                         组{customGroupNum}
                       </span>
                     )}
 
                     {/* Surface Word / Phrase */}
-                    <span className="unit-word text-[24px] font-medium tracking-tight text-zinc-100 leading-snug">
+                    <span className="unit-word text-[26px] font-medium tracking-[-0.015em] text-[#F1F3F5] leading-snug">
                       {unit.surface}
                     </span>
 
@@ -660,25 +671,25 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                           isPreviewing
                             ? 'bg-teal-300'
                             : customGid
-                            ? 'bg-teal-400/90 shadow-[0_0_8px_rgba(45,212,191,0.6)]'
+                            ? 'bg-teal-400/90'
                             : isSelected
                             ? 'bg-emerald-400/80'
                             : isGroupHovered
                             ? 'bg-emerald-400/50'
-                            : 'bg-zinc-600/60'
+                            : 'bg-zinc-600/70'
                         }`}
                       />
                     )}
 
                     {/* Compact POS + Contextual Chinese Meaning */}
-                    <div className="unit-meta mt-1.5 flex items-center gap-1 text-[11px] leading-tight text-zinc-400 max-w-[180px] text-center">
+                    <div className="unit-meta mt-1 flex items-center gap-1 text-[11px] leading-tight text-zinc-400 max-w-[180px] text-center">
                       {unit.pos && (
                         <span
                           className={`font-mono text-[10px] ${
                             isSelected || isPreviewing
                               ? 'text-emerald-300/90'
                               : isPhrase
-                              ? 'text-emerald-400/70'
+                              ? 'text-emerald-400/75'
                               : 'text-zinc-500'
                           }`}
                         >
@@ -693,16 +704,16 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             </div>
 
             {/* Revealed Action Footer */}
-            <div className="mt-8 pt-4 border-t border-white/[0.05] flex items-center justify-between gap-4">
+            <div className="mt-10 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => void playAudio()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] text-[12px] text-zinc-300 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
                 >
                   <Volume2
                     className={`w-3.5 h-3.5 ${
-                      isPlayingAudio ? 'text-emerald-400 animate-pulse' : 'text-zinc-400'
+                      isPlayingAudio ? 'text-emerald-400' : 'text-zinc-400'
                     }`}
                   />
                   <span>重播 ({formatKeyCode(keybindings.replay)})</span>
@@ -710,11 +721,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
 
                 <span className="text-[12px] text-zinc-500">
                   {selectedCount > 0 ? (
-                    <span className="text-emerald-400/90">
-                      已标记 {selectedCount} 项未听清/生词
+                    <span className="text-emerald-400 tabular-nums">
+                      已标记 {selectedCount} 项
                     </span>
                   ) : (
-                    '左键点/划选词 · 右键拖动合并成词组'
+                    '左键点/划选词 · 右键拖合并词组'
                   )}
                 </span>
               </div>
@@ -722,11 +733,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               <button
                 type="button"
                 onClick={handleCommitSubmit}
-                className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/[0.06] hover:bg-emerald-500/20 border border-white/[0.09] hover:border-emerald-400/40 text-[12px] text-zinc-200 hover:text-emerald-200 transition-all cursor-pointer"
+                className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>完成并下一题</span>
-                <kbd className="ml-1 px-1.5 py-0.5 rounded-lg bg-black/30 text-[10px] font-mono text-zinc-400">
+                <Check className="w-3.5 h-3.5 stroke-[2.25]" />
+                <span>下一题</span>
+                <kbd className="ml-0.5 px-1.5 py-0.5 rounded bg-black/15 text-[10px] font-mono text-[#07130E]/80">
                   {sideBtnLabel}
                 </kbd>
               </button>
@@ -736,14 +747,14 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       </div>
 
       {/* Bottom Restrained Flow Hint Bar */}
-      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500/90">
+      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500">
         <span>
           <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 重播
         </span>
         <span className="text-zinc-700">·</span>
         <span>左键点/划反选</span>
         <span className="text-zinc-700">·</span>
-        <span>右键拖合成词组（左键点/划拆开）</span>
+        <span>右键拖合词组</span>
         <span className="text-zinc-700">·</span>
         <span>
           <kbd className="font-mono text-zinc-400">{sideBtnLabel}</kbd> 揭示 / 下一题

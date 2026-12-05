@@ -9,6 +9,14 @@
     box-sizing: border-box;
   }
 
+  .titlebar-drag {
+    -webkit-app-region: drag;
+  }
+
+  .titlebar-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
   html,
   body,
   #root {
@@ -17,13 +25,14 @@
     padding: 0;
     background-color: #0d0e11;
     color: #e6e8ee;
-    font-family: 'Inter', 'SF Pro Display', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
     user-select: none;
     -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 }
 
-/* Custom restrained dark scrollbars */
+/* Restrained dark scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -34,48 +43,78 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
 }
 
-/* Emerald green glow for selected words & phrases */
+/* Crisp native select & range polish for dark surfaces */
+select.echo-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 34px;
+}
+
+input[type='range'].echo-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  outline: none;
+}
+
+input[type='range'].echo-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #e4e4e7;
+  border: 2px solid #0d0e11;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+input[type='range'].echo-range::-webkit-slider-thumb:hover {
+  background: #34d399;
+  transform: scale(1.08);
+}
+
+/* Crisp emerald highlight for selected words & phrases (no fuzzy neon glow) */
 .unit-selected {
   color: #6ee7b7 !important;
-  background: rgba(16, 185, 129, 0.14) !important;
-  border-color: rgba(52, 211, 153, 0.55) !important;
-  box-shadow:
-    0 0 18px rgba(16, 185, 129, 0.28),
-    0 0 6px rgba(52, 211, 153, 0.22),
-    inset 0 0 12px rgba(16, 185, 129, 0.12) !important;
+  background: rgba(16, 185, 129, 0.13) !important;
+  border-color: rgba(52, 211, 153, 0.48) !important;
 }
 
 .unit-selected .unit-word {
   color: #6ee7b7;
-  text-shadow: 0 0 14px rgba(52, 211, 153, 0.55);
 }
 
 .unit-selected .unit-meta {
-  color: rgba(167, 243, 208, 0.85);
+  color: rgba(167, 243, 208, 0.8);
 }
 
-/* Subtle breathing waveform bars for Masked audio playback */
+/* Understated audio activity bars */
 @keyframes wavePulse {
   0%, 100% {
-    transform: scaleY(0.35);
-    opacity: 0.4;
+    transform: scaleY(0.32);
+    opacity: 0.45;
   }
   50% {
-    transform: scaleY(1);
-    opacity: 0.95;
+    transform: scaleY(0.95);
+    opacity: 0.9;
   }
 }
 
 .wave-bar {
-  animation: wavePulse 1.15s ease-in-out infinite;
+  animation: wavePulse var(--wave-dur, 1.05s) ease-in-out infinite;
   transform-origin: center;
 }
 
@@ -83,31 +122,31 @@
 @keyframes revealFade {
   0% {
     opacity: 0;
-    filter: blur(8px);
-    transform: translateY(4px) scale(0.99);
+    filter: blur(5px);
+    transform: translateY(3px);
   }
   100% {
     opacity: 1;
     filter: blur(0);
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .animate-reveal {
-  animation: revealFade 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: revealFade 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes maskEnter {
   0% {
     opacity: 0;
-    transform: scale(0.975);
+    transform: translateY(2px);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0);
   }
 }
 
 .animate-mask-enter {
-  animation: maskEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: maskEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }

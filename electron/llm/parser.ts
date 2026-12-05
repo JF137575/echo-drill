@@ -1,4 +1,5 @@
 import { LLMSettings, SemanticUnit } from '../types';
+import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
 
 const COMMON_PHRASES: Array<{ phrase: string; meaning: string }> = [
@@ -40,33 +41,6 @@ const COMMON_PHRASES: Array<{ phrase: string; meaning: string }> = [
   { phrase: 'by the way', meaning: '顺便说一下' },
   { phrase: 'all of a sudden', meaning: '突然' },
 ];
-
-const PARSE_SYSTEM_PROMPT = `You are an expert English linguistics & listening coach specializing in lexical chunking (phrase recognition) and concise contextual Chinese glossing.
-
-Given an English sentence, split it into ordered semantic units for a listening training app:
-1. STRICT PHRASE GRANULARITY (2–4 WORDS MAX):
-   - Merge ONLY genuine fixed collocations, phrasal verbs, prepositional phrases, idioms, or 2-word proper nouns (e.g., "a bunch of", "the way to", "turn out to be", "in the middle of", "go over", "kind of", "Mavis Street").
-   - NEVER merge an entire sentence, full clause, or subject+verb+object (like "Can you tell me the way to Mavis Street") into a single unit!
-   - A phrase unit should almost always be 2 to 4 words long. Keep pronouns, auxiliary verbs, and ordinary words as individual word units.
-   - Example: "Can you tell me the way to Mavis Street?" MUST be split into: "Can" (aux.), "you" (pron.), "tell" (v.), "me" (pron.), "the way to" (phr., 去……的路), "Mavis Street" (n., 梅维斯街), "?".
-2. ABBREVIATIONS & NUMBERED CODES: NEVER split numbered codes, abbreviations, decimals, or times! Keep "No.4", "No. 4", "Mr.", "Mrs.", "Dr.", "U.S.", "a.m.", "p.m.", "3.14" as ONE intact unit (for example: "No.4" -> unit_type="phrase", pos="num.", meaning="第4号").
-3. DISCONTINUOUS PHRASES: If a phrasal verb/idiom is split by an object (e.g., "put new policies in place"), keep the original word order! Emit "put" and "in place" at their exact positions, give BOTH the same "group_id" (e.g. "g1"), set both unit_type="phrase", pos="phr.", normalized="put ... in place", and the same holistic Chinese meaning (e.g. "落实；实施").
-4. SINGLE WORDS: All remaining words have unit_type="word", standard short POS ("n.", "v.", "adj.", "adv.", "prep.", "pron.", "conj.", "det.", "aux.", "int."), and concise contextual Chinese meaning (2-6 Chinese characters, matching the exact meaning in THIS sentence).
-5. EXACT COVERAGE: Concatenating all unit surfaces in order MUST match the original sentence faithfully without omitting or rewriting any words.
-
-Return STRICT JSON ONLY with this exact schema:
-{
-  "units": [
-    {
-      "surface": "a bunch of",
-      "normalized": "a bunch of",
-      "unit_type": "phrase",
-      "pos": "phr.",
-      "meaning": "一群；一堆",
-      "group_id": null
-    }
-  ]
-}`;
 
 const PUNCT_REGEX = /^[.,!?;:"'()[\]{}—–\-…]+$/;
 
@@ -384,7 +358,8 @@ export async function sanitizeOverMergedUnits(units: SemanticUnit[]): Promise<Se
 
 export async function parseSentenceWithLLM(
   sentence: string,
-  settings: LLMSettings
+  settings: LLMSettings,
+  customPrompt?: string
 ): Promise<{ units: SemanticUnit[]; usedFallback: boolean; error?: string }> {
   const clean = sentence.trim();
   if (!clean) return { units: [], usedFallback: true };
@@ -393,7 +368,7 @@ export async function parseSentenceWithLLM(
     const parsed = await callLLMJson<{ units?: RawLLMUnit[] }>(
       settings,
       [
-        { role: 'system', content: PARSE_SYSTEM_PROMPT },
+        { role: 'system', content: resolvePrompt(customPrompt, DEFAULT_PROMPTS.parse) },
         { role: 'user', content: `Sentence: "${clean}"` },
       ],
       { temperature: 0.15, timeoutMs: 60000 }

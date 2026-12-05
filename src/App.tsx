@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Loader2, ArrowRight, Check } from 'lucide-react';
 import { BankDrawer } from './components/BankDrawer';
 import { ExamMode } from './components/ExamMode';
 import { PracticeStage } from './components/PracticeStage';
 import { ReadingIntake } from './components/ReadingIntake';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, CorpusSentence, DrillItem, WeaknessItem } from './types';
+import { AppSettings, CorpusSentence, DrillItem, PromptKey, WeaknessItem } from './types';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
 
@@ -32,6 +32,12 @@ export function App() {
 
   const [bankOpen, setBankOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('llm');
+
+  const openSettingsAt = (sec: SettingsSection = 'llm') => {
+    setSettingsSection(sec);
+    setSettingsOpen(true);
+  };
 
   // Reading Mode state
   const [readingQueue, setReadingQueue] = useState<DrillItem[]>([]);
@@ -91,6 +97,11 @@ export function App() {
 
   const handleResetKeybindings = async () => {
     const updated = await window.echoAPI.settings.resetKeybindings();
+    setSettings(updated);
+  };
+
+  const handleResetPrompts = async (key?: PromptKey) => {
+    const updated = await window.echoAPI.settings.resetPrompts(key);
     setSettings(updated);
   };
 
@@ -284,12 +295,12 @@ export function App() {
     : null;
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#0D0E11] text-[#E6E8EE] overflow-hidden">
+    <div className="h-full w-full flex flex-col bg-[#0D0E11] text-[#E6E8EE] overflow-hidden ring-1 ring-inset ring-white/[0.06]">
       <TopBar
         mode={mode}
         onModeChange={handleModeChange}
         onOpenBank={() => setBankOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettingsAt('llm')}
         weaknessCount={weaknesses.length}
         readingProgress={topProgress}
         ollamaOnline={settings.llm.provider === 'ollama' ? ollamaOnline : null}
@@ -299,19 +310,22 @@ export function App() {
       {mode === 'reading' ? (
         readingFinished ? (
           <div className="flex-1 flex items-center justify-center px-6">
-            <div className="w-full max-w-md rounded-[20px] bg-[#16181D] border border-white/[0.07] p-8 text-center shadow-2xl">
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
-                <CheckCircle2 className="w-6 h-6" />
+            <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+              <div className="flex items-center gap-2 text-emerald-400 text-[12px] font-medium">
+                <Check className="w-4 h-4" />
+                <span>本轮完成</span>
               </div>
-              <h2 className="text-[18px] font-semibold text-zinc-100">本轮读句已完成</h2>
-              <p className="text-[13px] text-zinc-400 mt-1.5">
-                共完成 {readingTotal} 句精听，已归档至语料记忆库；标记的生词与词组已加入强化库。
+              <h2 className="text-[17px] font-semibold text-zinc-100 mt-2">
+                已完成 {readingTotal} 句精听
+              </h2>
+              <p className="text-[13px] text-zinc-400 mt-1.5 leading-relaxed">
+                句子已归档至语料库，标记的生词与词组已加入强化库。
               </p>
-              <div className="mt-6 flex items-center justify-center gap-3">
+              <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={handleExitReading}
-                  className="px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-[13px] text-zinc-200 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                 >
                   导入新句子
                 </button>
@@ -321,10 +335,10 @@ export function App() {
                     handleExitReading();
                     handleModeChange('synthesis');
                   }}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 text-[#09110D] font-semibold text-[13px] cursor-pointer"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  进入造句强化
+                  <span>进入造句强化</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -334,6 +348,8 @@ export function App() {
             onStart={handleStartReading}
             isLoading={readingLoading}
             loadingText={readingLoadingText}
+            weaknessCount={weaknesses.length}
+            onOpenPromptSettings={() => openSettingsAt('prompts')}
           />
         ) : currentReadingItem ? (
           <PracticeStage
@@ -346,18 +362,23 @@ export function App() {
             exitLabel="重新导入"
             bufferHint={
               readingQueue.length < readingTotal
-                ? `后台解析中 (${readingQueue.length}/${readingTotal})`
+                ? `后台解析 ${readingQueue.length}/${readingTotal}`
                 : undefined
             }
           />
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 text-[13px]">
-            <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-            <span>正在解析下一句智能词组…</span>
+          <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-zinc-400 text-[13px]">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+            <span>正在解析下一句…</span>
           </div>
         )
       ) : mode === 'exam' ? (
-        <ExamMode ttsSettings={settings.tts} isModalOpen={bankOpen || settingsOpen} />
+        <ExamMode
+          ttsSettings={settings.tts}
+          isModalOpen={bankOpen || settingsOpen}
+          weaknessCount={weaknesses.length}
+          onOpenPromptSettings={() => openSettingsAt('prompts')}
+        />
       ) : !synthesisActive ? (
         <SynthesisStart
           weaknessCount={weaknesses.length}
@@ -369,54 +390,57 @@ export function App() {
         />
       ) : synthesisFinished ? (
         <div className="flex-1 flex items-center justify-center px-6">
-          <div className="w-full max-w-md rounded-[20px] bg-[#16181D] border border-white/[0.07] p-8 text-center shadow-2xl">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
-              <CheckCircle2 className="w-6 h-6" />
+          <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+            <div className="flex items-center gap-2 text-emerald-400 text-[12px] font-medium">
+              <Check className="w-4 h-4" />
+              <span>本轮完成</span>
             </div>
-            <h2 className="text-[18px] font-semibold text-zinc-100">本轮造句强化已完成</h2>
-            <p className="text-[13px] text-zinc-400 mt-1.5">
-              共完成 {synthesisCompleted} 道强化造句，错词库正确率与连胜已更新。
+            <h2 className="text-[17px] font-semibold text-zinc-100 mt-2">
+              已完成 {synthesisCompleted} 道造句强化
+            </h2>
+            <p className="text-[13px] text-zinc-400 mt-1.5 leading-relaxed">
+              错词库正确率与连胜记录已更新。
             </p>
-            <div className="mt-6 flex items-center justify-center gap-3">
+            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={handleExitSynthesis}
-                className="px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-[13px] text-zinc-200 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
               >
                 返回配置
               </button>
               <button
                 type="button"
                 onClick={() => void handleStartSynthesis(synthesisOptions)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 text-[#09110D] font-semibold text-[13px] cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                再来一轮
+                <span>再来一轮</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
         </div>
       ) : synthesisLoading && !synthesisItem ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-zinc-400 text-[13px]">
-          <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
-          <span>本地 AI 正在根据薄弱词组生成新语境句子…</span>
+        <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-zinc-400 text-[13px]">
+          <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+          <span>正在生成强化例句…</span>
         </div>
       ) : synthesisError ? (
         <div className="flex-1 flex items-center justify-center px-6">
-          <div className="max-w-md rounded-[20px] bg-[#16181D] border border-white/[0.07] p-7 text-center">
-            <p className="text-[14px] text-zinc-300 leading-relaxed">{synthesisError}</p>
-            <div className="mt-5 flex items-center justify-center gap-3">
+          <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+            <p className="text-[13.5px] text-zinc-300 leading-relaxed">{synthesisError}</p>
+            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={handleExitSynthesis}
-                className="px-4 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] text-[13px] text-zinc-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-300 transition-colors cursor-pointer"
               >
                 返回配置
               </button>
               <button
                 type="button"
                 onClick={() => void loadNextSynthesis()}
-                className="px-4 py-2 rounded-2xl bg-emerald-500/90 hover:bg-emerald-400 text-[#09110D] font-semibold text-[13px] cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
               >
                 重试
               </button>
@@ -453,10 +477,12 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        initialSection={settingsSection}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         onUpdate={handleUpdateSettings}
         onResetKeybindings={handleResetKeybindings}
+        onResetPrompts={handleResetPrompts}
         onOllamaStatusChange={setOllamaOnline}
       />
     </div>

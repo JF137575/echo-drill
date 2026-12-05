@@ -1,25 +1,6 @@
 import { LLMSettings } from '../types';
+import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
-
-const FORMAT_SYSTEM_PROMPT = `You are a precision English listening transcript formatter.
-
-Convert messy raw listening exam transcripts into clean EchoDrill Exam Mode format:
-
-STRICT RULES:
-1. PRESERVE EXACT CHRONOLOGICAL ORDER: NEVER swap, reorder, or rearrange lines or speakers! If "M:" speaks before "W:", "M:" MUST remain first.
-2. REMOVE all section headers and non-spoken metadata: "Text 1", "Text 2", "Text 3", "Section A", "Conversation 1", "听下面一段对话...", "(停顿...)", multiple-choice questions/options (e.g. "1. What... A. ... B. ... C. ..."), etc.
-3. INSERT a standalone line containing ONLY "$" between different listening sections/dialogues (NEVER put "$" before the first section or after the last section).
-4. STANDARDIZE speaker labels:
-   - Female speaker ("W:", "W：", "Woman:", "Female:", "Girl:") -> "W: "
-   - Male speaker ("M:", "M：", "Man:", "Male:", "Boy:") -> "M: "
-   - Monologues / announcements without a speaker label -> keep NO prefix.
-5. MERGE accidental line breaks inside the same speaker's turn into a single line.
-6. DO NOT rewrite, summarize, translate, or omit ANY spoken English words!
-
-Return STRICT JSON ONLY:
-{
-  "formatted": "M: ...\\nW: ...\\n$\\nW: ...\\nM: ..."
-}`;
 
 const SECTION_HEADER_REGEX =
   /^(?:text|conversation|dialogue|passage|section|part|question|q|音频|听力|材料|对话|独白)\s*[\d一二三四五六七八九十]+[\s.:：\-—]*$/i;
@@ -135,7 +116,8 @@ function preservesOrder(originalRaw: string, formatted: string): boolean {
 
 export async function formatExamTranscriptWithLLM(
   rawText: string,
-  settings: LLMSettings
+  settings: LLMSettings,
+  customPrompt?: string
 ): Promise<{ formatted: string; usedFallback: boolean; error?: string }> {
   const clean = rawText.trim();
   if (!clean) return { formatted: '', usedFallback: true };
@@ -151,7 +133,7 @@ export async function formatExamTranscriptWithLLM(
     const resp = await callLLMJson<{ formatted?: string }>(
       settings,
       [
-        { role: 'system', content: FORMAT_SYSTEM_PROMPT },
+        { role: 'system', content: resolvePrompt(customPrompt, DEFAULT_PROMPTS.examFormat) },
         { role: 'user', content: clean },
       ],
       { temperature: 0.0, timeoutMs: 60000 }

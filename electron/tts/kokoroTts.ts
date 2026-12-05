@@ -95,6 +95,10 @@ export class KokoroTTSAdapter implements TTSProvider {
   private readonly marker: string;
   private installer?: ChildProcess;
   private installation?: Promise<KokoroStatus>;
+  private installProgress: { progress: number; stage: string; detail?: string } = {
+    progress: 0,
+    stage: '准备安装…',
+  };
   private worker?: KokoroWorker;
   private starting?: Promise<KokoroWorker>;
   private failure?: string;
@@ -104,6 +108,16 @@ export class KokoroTTSAdapter implements TTSProvider {
     this.runtime = path.join(directory, 'runtime');
     this.python = path.join(this.runtime, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     this.marker = path.join(directory, 'installed-v1');
+  }
+
+  private setInstallProgress(progress: number, stage: string, detail?: string, allowReset = false): void {
+    const clamped = Math.max(0, Math.min(100, progress));
+    const nextProgress = allowReset ? clamped : Math.max(this.installProgress.progress, clamped);
+    this.installProgress = { progress: nextProgress, stage, detail };
+  }
+
+  private static formatMB(bytes: number): string {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   listVoices(): TTSVoiceOption[] {
@@ -117,7 +131,14 @@ export class KokoroTTSAdapter implements TTSProvider {
   }
 
   status(startIfInstalled: boolean): KokoroStatus {
-    if (this.installation) return { state: 'installing' };
+    if (this.installation) {
+      return {
+        state: 'installing',
+        progress: Math.round(this.installProgress.progress),
+        stage: this.installProgress.stage,
+        detail: this.installProgress.detail,
+      };
+    }
     if (this.failure) return { state: 'error', message: this.failure };
     if (!this.isInstalled()) return { state: 'not_installed' };
     if (this.worker?.device && !this.worker.closed) return { state: 'ready', device: this.worker.device };
@@ -127,6 +148,7 @@ export class KokoroTTSAdapter implements TTSProvider {
 
   install(): Promise<KokoroStatus> {
     if (!this.installation) {
+      this.setInstallProgress(0, '准备安装…', undefined, true);
       this.installation = this.setup().finally(() => { this.installation = undefined; });
     }
     return this.installation;
@@ -153,7 +175,57 @@ export class KokoroTTSAdapter implements TTSProvider {
     });
   }
 
+  private runStreaming(
+    command: string,
+    args: string[],
+    timeout: number,
+    onLine: (line: string, stream: 'stdout' | 'stderr') => void
+  ): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('应用正在退出'));
+    return new Promise((resolve, reject) => {
+      const child = spawn(command, args, { windowsHide: true, env: runtimeEnvironment() });
+      this.installer = child;
+      const stderrLines: string[] = [];
+      let timedOut = false;
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill();
+      }, timeout);
+
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        onLine(line, 'stdout');
+      });
+      createInterface({ input: child.stderr }).on('line', (line) => {
+        if (line.trim()) {
+          stderrLines.push(line.trim());
+          if (stderrLines.length > 25) stderrLines.shift();
+        }
+        onLine(line, 'stderr');
+      });
+
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        if (this.installer === child) this.installer = undefined;
+        reject(error);
+      });
+
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (this.installer === child) this.installer = undefined;
+        if (timedOut) {
+          reject(new Error('安装步骤超时，请检查网络连接后重试'));
+        } else if (code !== 0) {
+          reject(new Error(stderrLines.join('\n') || `进程异常退出 (code ${code})`));
+        } else {
+          resolve();
+        }
+      });
+    });
+  }
+
   private async createRuntime(): Promise<void> {
+    this.setInstallProgress(2, '准备 Python 环境', '检测可用的 Python 版本…');
     const candidates = process.platform === 'win32'
       ? [['py', '-3.13'], ['py', '-3.12'], ['py', '-3.11'], ['python'], ['python3']]
       : [['python3.13'], ['python3.12'], ['python3.11'], ['python3'], ['python']];
@@ -164,7 +236,9 @@ export class KokoroTTSAdapter implements TTSProvider {
       } catch {
         continue;
       }
+      this.setInstallProgress(6, '准备 Python 环境', '正在创建独立虚拟环境…');
       await this.run(command, [...args, '-I', '-m', 'venv', this.runtime], 120_000);
+      this.setInstallProgress(12, '准备 Python 环境', '运行环境已就绪');
       return;
     }
     try {
@@ -172,7 +246,9 @@ export class KokoroTTSAdapter implements TTSProvider {
     } catch {
       throw new Error('找不到可用的 Python。请安装 Python 3.11、3.12 或 3.13（含 pip 和 venv），或安装 uv，然后重试。');
     }
+    this.setInstallProgress(6, '准备 Python 环境', '正在通过 uv 准备 Python 3.12…');
     await this.run('uv', ['venv', '--python', '3.12', '--seed', this.runtime], 300_000);
+    this.setInstallProgress(12, '准备 Python 环境', '运行环境已就绪');
   }
 
   private async gpuRuntime(): Promise<string | undefined> {
@@ -191,31 +267,118 @@ export class KokoroTTSAdapter implements TTSProvider {
     if (gpus.includes('GPU 0:')) return 'onnxruntime-gpu==1.23.2';
   }
 
+  private async pipInstall(
+    packages: string[],
+    startPct: number,
+    endPct: number,
+    stage: string
+  ): Promise<void> {
+    let cursor = startPct;
+    const span = Math.max(1, endPct - startPct);
+    const step = Math.max(1, span / Math.max(4, packages.length * 3));
+    this.setInstallProgress(cursor, stage, `准备安装 ${packages[0]}`);
+
+    await this.runStreaming(
+      this.python,
+      ['-I', '-u', '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:', '--progress-bar=off', ...packages],
+      900_000,
+      (line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const collecting = trimmed.match(/^Collecting\s+([^\s(]+)/i);
+        if (collecting) {
+          cursor = Math.min(endPct - 2, cursor + step);
+          this.setInstallProgress(cursor, stage, `解析依赖 ${collecting[1]}`);
+          return;
+        }
+        const downloading = trimmed.match(/^Downloading\s+([^\s]+)(?:\s+\(([^)]+)\))?/i);
+        if (downloading) {
+          const pkgName = downloading[1].split('/').pop() || downloading[1];
+          const size = downloading[2] ? ` (${downloading[2]})` : '';
+          cursor = Math.min(endPct - 1.5, cursor + step * 1.2);
+          this.setInstallProgress(cursor, stage, `下载 ${pkgName}${size}`);
+          return;
+        }
+        if (/^Using cached/i.test(trimmed)) {
+          cursor = Math.min(endPct - 1.5, cursor + step);
+          this.setInstallProgress(cursor, stage, '复用本地缓存包…');
+          return;
+        }
+        if (/^Installing collected packages/i.test(trimmed)) {
+          cursor = Math.max(cursor, endPct - 1);
+          this.setInstallProgress(cursor, stage, '正在解压并写入依赖…');
+        }
+      }
+    );
+    this.setInstallProgress(endPct, stage);
+  }
+
   private async setup(): Promise<KokoroStatus> {
     if (this.starting) await this.starting.catch(() => undefined);
     this.worker?.close();
     this.failure = undefined;
+    this.setInstallProgress(1, '准备安装…', undefined, true);
     try {
       fs.rmSync(this.marker, { force: true });
       await fs.promises.rm(this.runtime, { recursive: true, force: true });
       await fs.promises.mkdir(this.directory, { recursive: true });
       await this.createRuntime();
-      const pip = (packages: string[]) => this.run(this.python, ['-I', '-m', 'pip', 'install',
-        '--disable-pip-version-check', '--only-binary=:all:', ...packages], 900_000);
+
+      this.setInstallProgress(13, '安装推理依赖', '正在检测 GPU / CUDA 环境…');
       const gpuRuntime = await this.gpuRuntime();
       const cpuRuntime = 'onnxruntime==1.23.2';
       const dependencies = ['numpy>=2.0.2', 'espeakng-loader>=0.2.4', 'phonemizer>=3.4.0'];
-      await pip([gpuRuntime ?? cpuRuntime, ...dependencies]).catch(async (error) => {
+      await this.pipInstall([gpuRuntime ?? cpuRuntime, ...dependencies], 14, 44, '安装推理依赖').catch(async (error) => {
         if (!gpuRuntime) throw error;
         console.warn('[Kokoro] GPU runtime installation failed:', error);
-        await pip([cpuRuntime, ...dependencies]);
+        this.setInstallProgress(20, '安装推理依赖', 'GPU 依赖不可用，改用 CPU 版本…', true);
+        await this.pipInstall([cpuRuntime, ...dependencies], 20, 44, '安装推理依赖');
       });
+
       // The GPU distribution already supplies onnxruntime and its CPU provider.
-      await pip(['--no-deps', 'kokoro-onnx==0.6.1']);
-      await this.run(this.python, ['-I', '-c', this.script(), 'download', this.directory], 900_000);
+      await this.pipInstall(['--no-deps', 'kokoro-onnx==0.6.1'], 44, 50, '安装语音组件');
+
+      // Download ONNX model (~310 MB, 90% weight) + voices (~27 MB, 10% weight) -> 50%..92%
+      this.setInstallProgress(50, '下载语音模型', '正在连接下载源…');
+      const weights = [0.9, 0.1];
+      await this.runStreaming(
+        this.python,
+        ['-I', '-u', '-c', this.script(), 'download', this.directory],
+        900_000,
+        (line, stream) => {
+          if (stream !== 'stdout') return;
+          try {
+            const evt = JSON.parse(line) as {
+              type?: string;
+              file?: string;
+              index?: number;
+              downloaded?: number;
+              total?: number;
+              cached?: boolean;
+            };
+            if (evt.type !== 'progress' || typeof evt.index !== 'number') return;
+            const base = weights.slice(0, evt.index).reduce((a, b) => a + b, 0);
+            const weight = weights[evt.index] ?? 0.1;
+            const ratio = evt.total && evt.total > 0 ? Math.min(1, (evt.downloaded ?? 0) / evt.total) : 0;
+            const pct = 50 + (base + weight * ratio) * 42;
+            const detail = evt.cached
+              ? `${evt.file} · 已复用本地缓存`
+              : evt.total && evt.total > 0
+              ? `${evt.file} · ${KokoroTTSAdapter.formatMB(evt.downloaded ?? 0)} / ${KokoroTTSAdapter.formatMB(evt.total)}`
+              : `${evt.file} · ${KokoroTTSAdapter.formatMB(evt.downloaded ?? 0)}`;
+            this.setInstallProgress(pct, '下载语音模型', detail);
+          } catch {
+            // ignore non-JSON stdout
+          }
+        }
+      );
+
+      this.setInstallProgress(93, '验证语音引擎', '正在加载模型…');
       const worker = await this.getWorker();
+      this.setInstallProgress(97, '验证语音引擎', '正在测试语音合成…');
       const response = await worker.request({ operation: 'synthesize', text: 'Hello.', voice: 'af_heart', speed: 1 });
       await fs.promises.writeFile(this.marker, '1');
+      this.setInstallProgress(100, '安装完成');
       return { state: 'ready', device: response.device };
     } catch (error) {
       this.worker?.close();

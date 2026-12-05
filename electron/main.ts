@@ -4,12 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import { LocalDatabase } from './db';
 import { formatExamTranscriptWithLLM } from './llm/examFormatter';
+import { generateExamQuestionsWithLLM, generateMaterialWithLLM } from './llm/generator';
 import { parseSentenceWithLLM } from './llm/parser';
 import { listOllamaModels } from './llm/provider';
 import { SynthesisEngine } from './llm/synthesizer';
 import { SettingsStore } from './settings';
 import { TTSManager } from './tts/ttsManager';
-import { AppSettings, SubmitResultPayload, SynthesisSessionConfig } from './types';
+import {
+  AppSettings,
+  MaterialGenerateRequest,
+  PromptKey,
+  SubmitResultPayload,
+  SynthesisSessionConfig,
+} from './types';
 
 let managedOllamaProc: ChildProcess | null = null;
 
@@ -94,9 +101,8 @@ async function createWindow() {
     minWidth: 900,
     minHeight: 620,
     backgroundColor: '#0D0E11',
-    titleBarStyle: 'hiddenInset',
     autoHideMenuBar: true,
-    frame: true,
+    frame: false,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -108,6 +114,13 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
+  });
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window-maximized-changed', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window-maximized-changed', false);
   });
 
   // Intercept Windows native mouse side buttons (XButton1 / XButton2) so Chromium never navigates back/forward
@@ -139,17 +152,39 @@ async function createWindow() {
 }
 
 function registerIpcHandlers() {
+  // Custom frameless window controls
+  ipcMain.handle('window:minimize', () => {
+    mainWindow?.minimize();
+  });
+  ipcMain.handle('window:toggleMaximize', () => {
+    if (!mainWindow) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return false;
+    }
+    mainWindow.maximize();
+    return true;
+  });
+  ipcMain.handle('window:close', () => {
+    mainWindow?.close();
+  });
+  ipcMain.handle('window:isMaximized', () => Boolean(mainWindow?.isMaximized()));
+
   // Settings
   ipcMain.handle('settings:get', () => settingsStore.get());
   ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
     const updated = settingsStore.update(patch);
-    // Clear synthesis buffer if LLM or TTS voice changed so fresh items use new settings
-    if (patch.llm || patch.tts) {
+    // Clear synthesis buffer if LLM, prompts, or TTS voice changed so fresh items use new settings
+    if (patch.llm || patch.prompts || patch.tts) {
       synthesisEngine.clearQueue();
     }
     return updated;
   });
   ipcMain.handle('settings:resetKeybindings', () => settingsStore.resetKeybindings());
+  ipcMain.handle('settings:resetPrompts', (_e, key?: PromptKey) => {
+    synthesisEngine.clearQueue();
+    return settingsStore.resetPrompts(key);
+  });
 
   // Ollama discovery & lifecycle controls
   ipcMain.handle('llm:listOllamaModels', async (_e, baseUrl?: string) => {
@@ -168,13 +203,27 @@ function registerIpcHandlers() {
   // Parse single sentence (used progressively in Reading Mode)
   ipcMain.handle('llm:parseSentence', async (_e, sentence: string) => {
     const settings = settingsStore.get();
-    return parseSentenceWithLLM(sentence, settings.llm);
+    return parseSentenceWithLLM(sentence, settings.llm, settings.prompts.parse);
   });
 
   // Format messy listening exam transcript into W:/M:/$ format
   ipcMain.handle('llm:formatExamScript', async (_e, rawText: string) => {
     const settings = settingsStore.get();
-    return formatExamTranscriptWithLLM(rawText, settings.llm);
+    return formatExamTranscriptWithLLM(rawText, settings.llm, settings.prompts.examFormat);
+  });
+
+  // Generate fresh listening material for Reading or Exam mode
+  ipcMain.handle('llm:generateMaterial', async (_e, req: MaterialGenerateRequest) => {
+    const settings = settingsStore.get();
+    const weaknesses = db.listWeaknesses();
+    return generateMaterialWithLLM(req, settings.llm, settings.prompts, weaknesses);
+  });
+
+  // Generate matching Gaokao multiple-choice questions for any imported exam script
+  ipcMain.handle('llm:generateExamQuestions', async (_e, scriptText: string) => {
+    const settings = settingsStore.get();
+    const questions = await generateExamQuestionsWithLLM(scriptText, settings.llm);
+    return { questions };
   });
 
   // TTS
