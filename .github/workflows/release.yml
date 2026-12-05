@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (default: v + package.json version)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine and ensure release exists
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG_NAME="${{ inputs.tag }}"
+          else
+            VERSION=$(node -p "require('./package.json').version")
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "EchoDrill $TAG_NAME" --generate-notes
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            script: npm run pack:linux
+          - os: windows-latest
+            platform: win
+            script: npm run pack:win
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install electron-builder
+        run: npm install --no-save electron-builder@^26
+
+      - name: Build and package (${{ matrix.platform }})
+        run: ${{ matrix.script }}
+
+      - name: Upload release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          if [[ "${{ matrix.platform }}" == "linux" ]]; then
+            ASSETS=(release/*.AppImage release/*.tar.gz)
+          else
+            ASSETS=(release/*.exe)
+          fi
+
+          if [[ ${#ASSETS[@]} -eq 0 ]]; then
+            echo "No release assets found in release/"
+            exit 1
+          fi
+
+          gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
