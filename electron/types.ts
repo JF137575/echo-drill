@@ -54,11 +54,19 @@ export interface LLMSettings {
   apiModel: string;
 }
 
+export type TTSProviderName = 'edge_neural' | 'kokoro';
+
+export type KokoroStatus =
+  | { state: 'not_installed' | 'installing' | 'installed' | 'starting' }
+  | { state: 'ready'; device: 'cpu' | 'cuda' }
+  | { state: 'error'; message: string };
+
 export interface TTSSettings {
-  provider: 'edge_neural';
+  provider: TTSProviderName;
   voice: string;        // Default voice (used when no speaker prefix, and by Reading/Synthesis modes)
   voiceW: string;       // Exam mode W: voice (default en-US-JennyNeural)
   voiceM: string;       // Exam mode M: voice (default en-US-GuyNeural)
+  kokoro: { voice: string; voiceW: string; voiceM: string };
   rate: number;         // -30 to +30 (%)
   proxyUrl: string;     // optional e.g. http://127.0.0.1:7897
   examThinkPauseSec: number;    // Pause before section chime for thinking (default 3.5s)
@@ -83,6 +91,7 @@ export interface DrillItem {
   units: SemanticUnit[];
   targetNormalizedList: string[];
   audioBase64?: string;
+  ttsProvider?: TTSProviderName;
   voiceId?: string;
   speaker?: 'W' | 'M' | 'default';
   mode: 'reading' | 'synthesis';

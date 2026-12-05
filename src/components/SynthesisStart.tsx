@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Shuffle, Infinity as InfinityIcon, Hash, Check, Volume2 } from 'lucide-react';
-import { TTSVoiceOption } from '../types';
+import { TTSProviderName, TTSVoiceOption } from '../types';
 
 export interface SynthesisLaunchOptions {
   randomVoiceEnabled: boolean;
@@ -11,6 +11,7 @@ export interface SynthesisLaunchOptions {
 
 interface SynthesisStartProps {
   weaknessCount: number;
+  provider: TTSProviderName;
   defaultVoice: string;
   initialOptions: SynthesisLaunchOptions;
   onStart: (options: SynthesisLaunchOptions) => void;
@@ -21,6 +22,7 @@ const PRESET_COUNTS = [5, 10, 15, 20];
 
 export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   weaknessCount,
+  provider,
   defaultVoice,
   initialOptions,
   onStart,
@@ -35,10 +37,14 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   const [customCount, setCustomCount] = useState<number>(initialOptions.targetCount || 10);
 
   useEffect(() => {
+    let active = true;
+    setVoices([]);
     void window.echoAPI.tts.listVoices().then((list) => {
+      if (!active) return;
       setVoices(list);
       setVoicePool((prev) => {
-        if (prev.length > 0) return prev;
+        const validPool = prev.filter((id) => list.some((voice) => voice.id === id));
+        if (validPool.length > 0) return validPool;
         // Default starter pool: Aria + Jenny + Guy
         const preferred = ['en-US-AriaNeural', 'en-US-JennyNeural', 'en-US-GuyNeural'].filter(
           (id) => list.some((v) => v.id === id)
@@ -46,7 +52,8 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
         return preferred.length > 0 ? preferred : list.slice(0, 3).map((v) => v.id);
       });
     });
-  }, []);
+    return () => { active = false; };
+  }, [provider]);
 
   const toggleVoice = (id: string) => {
     setVoicePool((prev) => {

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power } from 'lucide-react';
-import { AppSettings, OllamaModelInfo, TTSVoiceOption } from '../types';
+import { AppSettings, KokoroStatus, OllamaModelInfo, TTSProviderName, TTSVoiceOption } from '../types';
 import { formatKeyCode } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 
@@ -25,6 +25,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [section, setSection] = useState<'llm' | 'keybindings' | 'audio'>('llm');
   const [voices, setVoices] = useState<TTSVoiceOption[]>([]);
+  const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus | null>(null);
+  const tts = settings.tts;
+  const voiceSettings = tts.provider === 'kokoro' ? tts.kokoro : tts;
+
+  const updateVoice = (key: 'voice' | 'voiceW' | 'voiceM', value: string) =>
+    onUpdate({ tts: tts.provider === 'kokoro'
+      ? { ...tts, kokoro: { ...tts.kokoro, [key]: value } }
+      : { ...tts, [key]: value } });
+
+  const installKokoro = async () => {
+    setKokoroStatus({ state: 'installing' });
+    try {
+      setKokoroStatus(await window.echoAPI.tts.installKokoro());
+    } catch {
+      setKokoroStatus({ state: 'error', message: '安装请求失败，请重试。' });
+    }
+  };
+
+  const kokoroInstalled = kokoroStatus?.state === 'installed' || kokoroStatus?.state === 'starting'
+    || kokoroStatus?.state === 'ready';
+  const kokoroLabel = kokoroStatus?.state === 'ready'
+    ? `Kokoro · ${kokoroStatus.device === 'cuda' ? 'NVIDIA GPU' : 'CPU'}`
+    : ({ not_installed: 'Kokoro 未安装', installing: '正在安装 Kokoro…', installed: 'Kokoro 已安装',
+      starting: '正在启动 Kokoro…', error: 'Kokoro 不可用' }[kokoroStatus?.state ?? 'not_installed']);
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
   const [checkingOllama, setCheckingOllama] = useState(false);
@@ -59,9 +83,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    void window.echoAPI.tts.listVoices().then(setVoices);
     void checkOllama();
   }, [open]);
+
+  useEffect(() => {
+    if (!open || section !== 'audio') return;
+    let active = true;
+    setVoices([]);
+    void window.echoAPI.tts.listVoices().then((list) => { if (active) setVoices(list); });
+    const refresh = async () => {
+      const status = await window.echoAPI.tts.kokoroStatus();
+      if (active) setKokoroStatus(status);
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 1_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [open, section, tts.provider]);
 
   // Keybinding recorder listener
   useEffect(() => {
@@ -485,8 +525,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-5">
               {/* TTS Voices */}
               <div className="rounded-2xl bg-[#0D0E11] border border-white/[0.06] p-4 space-y-4">
-                <div className="text-[13px] font-medium text-zinc-200">
-                  微软神经语音（Edge / Bing Neural TTS）
+                <div>
+                  <label htmlFor="tts-provider" className="block text-[12px] text-zinc-400 mb-1.5">语音引擎</label>
+                  <select
+                    id="tts-provider"
+                    value={tts.provider}
+                    onChange={(e) => void onUpdate({ tts: { ...tts, provider: e.target.value as TTSProviderName } })}
+                    className="w-full rounded-xl bg-[#16181D] border border-white/[0.08] px-3.5 py-2.5 text-[13px] text-zinc-200 focus:outline-none focus:border-emerald-500/40"
+                  >
+                    <option value="edge_neural">微软神经语音（Edge / Bing）</option>
+                    <option value="kokoro" disabled={!kokoroInstalled}>Kokoro（本地英语语音）</option>
+                  </select>
+                  <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-zinc-400">
+                    <span role="status">{kokoroStatus ? kokoroLabel : '正在检查 Kokoro…'}</span>
+                    {kokoroStatus && !kokoroInstalled && kokoroStatus.state !== 'installing' && (
+                      <button
+                        type="button"
+                        onClick={() => void installKokoro()}
+                        className="shrink-0 rounded-lg bg-white/[0.06] px-3 py-1.5 text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
+                      >
+                        {kokoroStatus.state === 'error' ? '重试安装' : '安装 Kokoro'}
+                      </button>
+                    )}
+                  </div>
+                  {kokoroStatus?.state === 'installing' && (
+                    <p className="mt-1 text-[12px] text-zinc-500">正在下载模型并准备本地运行环境。安装完成后可切换引擎。</p>
+                  )}
+                  {kokoroStatus?.state === 'error' && (
+                    <p role="alert" className="mt-2 max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-[12px] text-amber-300">
+                      {kokoroStatus.message}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -494,10 +563,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     默认发音人（读句 / 造句模式 & 实战无前缀行）
                   </label>
                   <select
-                    value={settings.tts.voice}
-                    onChange={(e) =>
-                      void onUpdate({ tts: { ...settings.tts, voice: e.target.value } })
-                    }
+                    value={voiceSettings.voice}
+                    onChange={(e) => void updateVoice('voice', e.target.value)}
                     className="w-full rounded-xl bg-[#16181D] border border-white/[0.08] px-3.5 py-2.5 text-[13px] text-zinc-200 focus:outline-none focus:border-emerald-500/40"
                   >
                     {voices.map((v) => (
@@ -514,10 +581,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       实战模式 · W: 女声发音人
                     </label>
                     <select
-                      value={settings.tts.voiceW || 'en-US-JennyNeural'}
-                      onChange={(e) =>
-                        void onUpdate({ tts: { ...settings.tts, voiceW: e.target.value } })
-                      }
+                      value={voiceSettings.voiceW}
+                      onChange={(e) => void updateVoice('voiceW', e.target.value)}
                       className="w-full rounded-xl bg-[#16181D] border border-white/[0.08] px-3 py-2 text-[12px] text-zinc-200 focus:outline-none focus:border-emerald-500/40"
                     >
                       {voices.map((v) => (
@@ -533,10 +598,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       实战模式 · M: 男声发音人
                     </label>
                     <select
-                      value={settings.tts.voiceM || 'en-US-GuyNeural'}
-                      onChange={(e) =>
-                        void onUpdate({ tts: { ...settings.tts, voiceM: e.target.value } })
-                      }
+                      value={voiceSettings.voiceM}
+                      onChange={(e) => void updateVoice('voiceM', e.target.value)}
                       className="w-full rounded-xl bg-[#16181D] border border-white/[0.08] px-3 py-2 text-[12px] text-zinc-200 focus:outline-none focus:border-emerald-500/40"
                     >
                       {voices.map((v) => (

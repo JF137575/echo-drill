@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     voice: 'en-US-AriaNeural',
     voiceW: 'en-US-JennyNeural',
     voiceM: 'en-US-GuyNeural',
+    kokoro: { voice: 'af_heart', voiceW: 'af_bella', voiceM: 'am_michael' },
     rate: 0,
     proxyUrl: '',
     examThinkPauseSec: 3.5,

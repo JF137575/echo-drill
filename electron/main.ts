@@ -32,17 +32,24 @@ async function startOllamaService(baseUrl: string): Promise<{ online: boolean; e
   if (!exe) return { online: false, error: '未找到 ollama.exe' };
 
   try {
-    managedOllamaProc = spawn(exe, ['serve'], {
+    const proc = spawn(exe, ['serve'], {
       detached: false,
       stdio: 'ignore',
       windowsHide: true,
     });
-    managedOllamaProc.on('exit', () => {
-      managedOllamaProc = null;
+    managedOllamaProc = proc;
+    let launchError: Error | undefined;
+    proc.once('error', (error) => {
+      launchError = error;
+      if (managedOllamaProc === proc) managedOllamaProc = null;
+    });
+    proc.once('exit', () => {
+      if (managedOllamaProc === proc) managedOllamaProc = null;
     });
     // Wait up to 5s for Ollama HTTP server to accept connections
     for (let i = 0; i < 10; i++) {
       await new Promise((r) => setTimeout(r, 500));
+      if (launchError) return { online: false, error: launchError.message };
       const check = await listOllamaModels(baseUrl);
       if (check.online) return { online: true };
     }
@@ -171,7 +178,9 @@ function registerIpcHandlers() {
   });
 
   // TTS
-  ipcMain.handle('tts:listVoices', () => ttsManager.listVoices());
+  ipcMain.handle('tts:listVoices', () => ttsManager.listVoices(settingsStore.get().tts.provider));
+  ipcMain.handle('tts:kokoroStatus', () => ttsManager.kokoro.status(settingsStore.get().tts.provider === 'kokoro'));
+  ipcMain.handle('tts:installKokoro', () => ttsManager.kokoro.install());
   ipcMain.handle('tts:synthesize', async (_e, text: string, voiceOverride?: string) => {
     const settings = settingsStore.get();
     return ttsManager.synthesizeBase64(text, settings.tts, voiceOverride);
@@ -265,6 +274,7 @@ app.whenReady().then(async () => {
 
 let isQuittingCleanupDone = false;
 app.on('will-quit', () => {
+  ttsManager?.kokoro.dispose();
   globalShortcut.unregisterAll();
 });
 

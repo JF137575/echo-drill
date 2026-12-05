@@ -57,11 +57,13 @@ export class SynthesisEngine {
   }
 
   private pickVoice(settings: AppSettings): string {
-    if (this.sessionConfig.randomVoiceEnabled && this.sessionConfig.voicePool.length > 0) {
-      const pool = this.sessionConfig.voicePool;
-      return pool[Math.floor(Math.random() * pool.length)];
+    const { tts } = settings;
+    if (this.sessionConfig.randomVoiceEnabled) {
+      const voices = this.tts.listVoices(tts.provider);
+      const pool = this.sessionConfig.voicePool.filter((id) => voices.some((voice) => voice.id === id));
+      if (pool.length > 0) return pool[Math.floor(Math.random() * pool.length)];
     }
-    return settings.tts.voice || 'en-US-AriaNeural';
+    return tts.provider === 'kokoro' ? tts.kokoro.voice : tts.voice || 'en-US-AriaNeural';
   }
 
   clearQueue(): void {
@@ -188,10 +190,11 @@ export class SynthesisEngine {
     }
 
     // Pre-synthesize TTS audio using selected voice (or random voice from session voicePool)
-    const chosenVoice = this.pickVoice(settings);
+    const speechSettings = this.getSettings();
+    const chosenVoice = this.pickVoice(speechSettings);
     let audioBase64: string | undefined;
     try {
-      audioBase64 = await this.tts.synthesizeBase64(sentence, settings.tts, chosenVoice);
+      audioBase64 = await this.tts.synthesizeBase64(sentence, speechSettings.tts, chosenVoice);
     } catch (err) {
       console.warn('[Synthesis] TTS prefetch failed (will retry on demand):', err);
     }
@@ -202,6 +205,7 @@ export class SynthesisEngine {
       units,
       targetNormalizedList: [target.normalized],
       audioBase64,
+      ttsProvider: speechSettings.tts.provider,
       voiceId: chosenVoice,
       mode: 'synthesis',
     };

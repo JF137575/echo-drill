@@ -16,6 +16,8 @@ const api = {
   },
   tts: {
     listVoices: () => ipcRenderer.invoke('tts:listVoices'),
+    kokoroStatus: () => ipcRenderer.invoke('tts:kokoroStatus'),
+    installKokoro: () => ipcRenderer.invoke('tts:installKokoro'),
     synthesize: (text: string, voiceOverride?: string) =>
       ipcRenderer.invoke('tts:synthesize', text, voiceOverride),
   },

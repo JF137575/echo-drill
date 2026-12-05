@@ -9,6 +9,7 @@ import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisSt
 import { AppMode, TopBar } from './components/TopBar';
 import { AppSettings, CorpusSentence, DrillItem, WeaknessItem } from './types';
 import { soundEngine } from './utils/sound';
+import { getVoiceForSpeaker } from './utils/tts';
 
 function parseReadingLine(raw: string): { speaker: 'W' | 'M' | 'default'; spokenText: string } {
   const trimmed = raw.trim();
@@ -40,6 +41,8 @@ export function App() {
   const [readingLoadingText, setReadingLoadingText] = useState('');
   const [readingFinished, setReadingFinished] = useState(false);
   const readingSessionIdRef = useRef(0);
+  const ttsSettingsRef = useRef(settings?.tts);
+  ttsSettingsRef.current = settings?.tts;
 
   // Synthesis Mode state (manual start screen -> active session -> optional finished screen)
   const [synthesisActive, setSynthesisActive] = useState(false);
@@ -109,17 +112,12 @@ export function App() {
     setReadingTotal(entries.length);
     setReadingLoadingText(`正在解析第 1 / ${entries.length} 句…`);
 
-    const resolveVoice = (speaker: 'W' | 'M' | 'default') => {
-      if (speaker === 'W') return settings.tts.voiceW || 'en-US-JennyNeural';
-      if (speaker === 'M') return settings.tts.voiceM || 'en-US-GuyNeural';
-      return settings.tts.voice || 'en-US-AriaNeural';
-    };
-
     const buildOne = async (
       entry: { speaker: 'W' | 'M' | 'default'; spokenText: string },
       idx: number
     ): Promise<DrillItem> => {
-      const voiceId = resolveVoice(entry.speaker);
+      const tts = ttsSettingsRef.current ?? settings.tts;
+      const voiceId = getVoiceForSpeaker(tts, entry.speaker);
       const [parsed, audioBase64] = await Promise.all([
         window.echoAPI.llm.parseSentence(entry.spokenText),
         window.echoAPI.tts.synthesize(entry.spokenText, voiceId).catch(() => undefined),
@@ -130,6 +128,7 @@ export function App() {
         units: parsed.units,
         targetNormalizedList: [],
         audioBase64,
+        ttsProvider: tts.provider,
         voiceId,
         speaker: entry.speaker,
         mode: 'reading',
@@ -339,6 +338,7 @@ export function App() {
         ) : currentReadingItem ? (
           <PracticeStage
             item={currentReadingItem}
+            ttsSettings={settings.tts}
             keybindings={settings.keybindings}
             isModalOpen={bankOpen || settingsOpen}
             onSubmit={handleReadingSubmit}
@@ -361,7 +361,8 @@ export function App() {
       ) : !synthesisActive ? (
         <SynthesisStart
           weaknessCount={weaknesses.length}
-          defaultVoice={settings.tts.voice}
+          provider={settings.tts.provider}
+          defaultVoice={getVoiceForSpeaker(settings.tts)}
           initialOptions={synthesisOptions}
           onStart={(opts) => void handleStartSynthesis(opts)}
           onGoReading={() => setMode('reading')}
@@ -425,6 +426,7 @@ export function App() {
       ) : synthesisItem ? (
         <PracticeStage
           item={synthesisItem}
+          ttsSettings={settings.tts}
           keybindings={settings.keybindings}
           isModalOpen={bankOpen || settingsOpen}
           onSubmit={handleSynthesisSubmit}

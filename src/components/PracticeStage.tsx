@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, Check, RotateCcw } from 'lucide-react';
-import { DrillItem, KeyBindings, SemanticUnit } from '../types';
+import { DrillItem, KeyBindings, SemanticUnit, TTSSettings } from '../types';
 import { formatKeyCode, matchesKeyBinding } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
+import { getVoiceForSpeaker } from '../utils/tts';
 
 interface PracticeStageProps {
   item: DrillItem;
+  ttsSettings: TTSSettings;
   keybindings: KeyBindings;
   isModalOpen: boolean;
   onSubmit: (
@@ -45,6 +47,7 @@ function buildCustomGroupPhrase(allUnits: SemanticUnit[], memberIds: string[]): 
 
 export const PracticeStage: React.FC<PracticeStageProps> = ({
   item,
+  ttsSettings,
   keybindings,
   isModalOpen,
   onSubmit,
@@ -61,7 +64,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioSrcCacheRef = useRef<string | undefined>(item.audioBase64);
+  const matchingTTS = (item.ttsProvider ?? 'edge_neural') === ttsSettings.provider;
+  const prefetchedAudio = matchingTTS ? item.audioBase64 : undefined;
+  const voiceId = (matchingTTS && item.voiceId) || getVoiceForSpeaker(ttsSettings, item.speaker);
+  const audioSrcCacheRef = useRef(prefetchedAudio);
+  const audioRequestRef = useRef(0);
   const dragModeRef = useRef<'none' | 'left-toggle' | 'right-group'>('none');
   const visitedSetRef = useRef<Set<string>>(new Set());
   const rightDragIdsRef = useRef<Set<string>>(new Set());
@@ -98,20 +105,24 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     setCustomGroups({});
     setRightDragPreviewIds(new Set());
     setHoveredGroupKey(null);
-    setAudioError(null);
-    audioSrcCacheRef.current = item.audioBase64;
     dragModeRef.current = 'none';
     visitedSetRef.current.clear();
     rightDragIdsRef.current.clear();
     groupSeqRef.current = 0;
     submitLockRef.current = false;
 
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
+  }, [item.id]);
+
+  useEffect(() => {
+    audioSrcCacheRef.current = prefetchedAudio;
+    setAudioError(null);
     setIsPlayingAudio(false);
-  }, [item.id, item.audioBase64]);
+    return () => {
+      audioRequestRef.current++;
+      audioRef.current?.pause();
+      audioRef.current = null;
+    };
+  }, [item.id, prefetchedAudio, ttsSettings.provider, voiceId]);
 
   // Fallback browser speechSynthesis if TTS fails
   const speakFallback = useCallback((text: string) => {
@@ -126,11 +137,13 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   }, []);
 
   const playAudio = useCallback(async () => {
+    const requestId = ++audioRequestRef.current;
     try {
       setAudioError(null);
       let src = audioSrcCacheRef.current;
       if (!src) {
-        src = await window.echoAPI.tts.synthesize(item.text, item.voiceId);
+        src = await window.echoAPI.tts.synthesize(item.text, voiceId);
+        if (requestId !== audioRequestRef.current) return;
         audioSrcCacheRef.current = src;
       }
 
@@ -154,11 +167,12 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       setIsPlayingAudio(true);
       await audioRef.current.play();
     } catch {
+      if (requestId !== audioRequestRef.current) return;
       setIsPlayingAudio(false);
       setAudioError('神经语音暂不可用，已切换本地兜底发声');
       speakFallback(item.text);
     }
-  }, [item.text, speakFallback]);
+  }, [item.text, voiceId, speakFallback]);
 
   // Auto-play once when entering a new item in masked mode
   useEffect(() => {
@@ -503,9 +517,9 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               {item.speaker}
             </span>
           )}
-          {item.mode === 'synthesis' && item.voiceId && (
+          {item.mode === 'synthesis' && voiceId && (
             <span className="px-2 py-0.5 rounded-lg bg-white/[0.04] border border-white/[0.06] text-[10px] font-mono text-zinc-400">
-              {item.voiceId.replace(/^en-[A-Z]{2}-/, '').replace(/Neural$/, '')}
+              {voiceId.replace(/^en-[A-Z]{2}-/, '').replace(/Neural$/, '')}
             </span>
           )}
           {bufferHint && <span className="text-zinc-600 text-[11px]">{bufferHint}</span>}

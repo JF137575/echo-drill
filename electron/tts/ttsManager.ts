@@ -2,15 +2,17 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { TTSSettings } from '../types';
+import { TTSProviderName, TTSSettings } from '../types';
 import { CnBingTTSAdapter } from './cnBingTts';
 import { EdgeNeuralTTSAdapter } from './edgeNeuralTts';
+import { KokoroTTSAdapter } from './kokoroTts';
 import { TTSProvider, TTSVoiceOption } from './types';
 
 export class TTSManager {
   private providers = new Map<string, TTSProvider>();
   private cacheDir: string;
   private inflight = new Map<string, Promise<string>>();
+  readonly kokoro: KokoroTTSAdapter;
 
   constructor() {
     this.cacheDir = path.join(app.getPath('userData'), 'tts-cache');
@@ -19,6 +21,8 @@ export class TTSManager {
     this.registerProvider(new CnBingTTSAdapter());
     // Secondary fallback: Edge WebSocket TTS
     this.registerProvider(new EdgeNeuralTTSAdapter());
+    this.kokoro = new KokoroTTSAdapter(path.join(app.getPath('userData'), 'kokoro'));
+    this.registerProvider(this.kokoro);
   }
 
   registerProvider(provider: TTSProvider): void {
@@ -29,12 +33,12 @@ export class TTSManager {
     return this.providers.get(name) || this.providers.get('cn_bing_tts')!;
   }
 
-  listVoices(providerName = 'cn_bing_tts'): TTSVoiceOption[] {
-    return this.getProvider(providerName).listVoices();
+  listVoices(providerName: TTSProviderName = 'edge_neural'): TTSVoiceOption[] {
+    return this.getProvider(providerName === 'kokoro' ? 'kokoro' : 'cn_bing_tts').listVoices();
   }
 
-  private getCacheKey(text: string, voice: string, rate: number): string {
-    const raw = `cn_bing_tts|${voice}|${rate}|${text.trim()}`;
+  private getCacheKey(provider: string, text: string, voice: string, rate: number): string {
+    const raw = `${provider}|${voice}|${rate}|${text.trim()}`;
     return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
   }
 
@@ -43,35 +47,34 @@ export class TTSManager {
     settings: TTSSettings,
     voiceOverride?: string
   ): Promise<string> {
-    const activeVoice = voiceOverride || settings.voice || 'en-US-AriaNeural';
-    const key = this.getCacheKey(text, activeVoice, settings.rate);
-    const cacheFile = path.join(this.cacheDir, `${key}.mp3`);
+    const isKokoro = settings.provider === 'kokoro';
+    const kokoroVoices = this.kokoro.listVoices();
+    const isKokoroVoice = (id?: string) => kokoroVoices.some((option) => option.id === id);
+    const activeVoice = isKokoro
+      ? [voiceOverride, settings.kokoro.voice].find(isKokoroVoice) ?? kokoroVoices[0].id
+      : (isKokoroVoice(voiceOverride) ? undefined : voiceOverride) || settings.voice || 'en-US-AriaNeural';
+    const primary = this.getProvider(isKokoro ? 'kokoro' : 'cn_bing_tts');
+    const key = this.getCacheKey(isKokoro ? 'kokoro-v1.0' : primary.name, text, activeVoice, settings.rate);
+    const cacheFile = path.join(this.cacheDir, `${key}.${isKokoro ? 'wav' : 'mp3'}`);
+    const dataUrl = (buf: Buffer) => `data:audio/${isKokoro ? 'wav' : 'mpeg'};base64,${buf.toString('base64')}`;
 
     if (fs.existsSync(cacheFile)) {
       const buf = fs.readFileSync(cacheFile);
-      return `data:audio/mpeg;base64,${buf.toString('base64')}`;
+      return dataUrl(buf);
     }
 
     const pending = this.inflight.get(key);
     if (pending) return pending;
 
     const job = (async () => {
-      const primary = this.providers.get('cn_bing_tts')!;
       let buf: Buffer;
+      const options = { voice: activeVoice, rate: settings.rate, proxyUrl: settings.proxyUrl };
       try {
-        buf = await primary.synthesizeToBuffer(text, {
-          voice: activeVoice,
-          rate: settings.rate,
-          proxyUrl: settings.proxyUrl,
-        });
+        buf = await primary.synthesizeToBuffer(text, options);
       } catch (err) {
+        if (isKokoro) throw err;
         console.warn('[TTS] CnBingTTS failed, trying EdgeNeural fallback:', err);
-        const fallback = this.providers.get('edge_neural')!;
-        buf = await fallback.synthesizeToBuffer(text, {
-          voice: activeVoice,
-          rate: settings.rate,
-          proxyUrl: settings.proxyUrl,
-        });
+        buf = await this.getProvider('edge_neural').synthesizeToBuffer(text, options);
       }
 
       try {
@@ -79,7 +82,7 @@ export class TTSManager {
       } catch (err) {
         console.warn('[TTS] Cache write failed:', err);
       }
-      return `data:audio/mpeg;base64,${buf.toString('base64')}`;
+      return dataUrl(buf);
     })();
 
     this.inflight.set(key, job);

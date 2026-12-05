@@ -53,11 +53,19 @@ export interface LLMSettings {
   apiModel: string;
 }
 
+export type TTSProviderName = 'edge_neural' | 'kokoro';
+
+export type KokoroStatus =
+  | { state: 'not_installed' | 'installing' | 'installed' | 'starting' }
+  | { state: 'ready'; device: 'cpu' | 'cuda' }
+  | { state: 'error'; message: string };
+
 export interface TTSSettings {
-  provider: 'edge_neural';
+  provider: TTSProviderName;
   voice: string;
   voiceW: string;
   voiceM: string;
+  kokoro: { voice: string; voiceW: string; voiceM: string };
   rate: number;
   proxyUrl: string;
   examThinkPauseSec: number;
@@ -95,6 +103,7 @@ export interface DrillItem {
   units: SemanticUnit[];
   targetNormalizedList: string[];
   audioBase64?: string;
+  ttsProvider?: TTSProviderName;
   voiceId?: string;
   speaker?: 'W' | 'M' | 'default';
   mode: 'reading' | 'synthesis';
@@ -140,6 +149,8 @@ export interface EchoAPI {
   };
   tts: {
     listVoices: () => Promise<TTSVoiceOption[]>;
+    kokoroStatus: () => Promise<KokoroStatus>;
+    installKokoro: () => Promise<KokoroStatus>;
     synthesize: (text: string, voiceOverride?: string) => Promise<string>;
   };
   db: {

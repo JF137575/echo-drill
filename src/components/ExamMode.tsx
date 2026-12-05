@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { TTSSettings } from '../types';
 import { soundEngine } from '../utils/sound';
+import { getVoiceForSpeaker } from '../utils/tts';
 
 export type SpeakerRole = 'W' | 'M' | 'default';
 
@@ -135,26 +136,17 @@ export const ExamMode: React.FC<ExamModeProps> = ({ ttsSettings, isModalOpen }) 
   lineIdxRef.current = lineIdx;
   isPausedRef.current = isPaused;
 
-  const getVoiceForSpeaker = useCallback(
-    (speaker: SpeakerRole): string => {
-      if (speaker === 'W') return ttsSettings.voiceW || 'en-US-JennyNeural';
-      if (speaker === 'M') return ttsSettings.voiceM || 'en-US-GuyNeural';
-      return ttsSettings.voice || 'en-US-AriaNeural';
-    },
-    [ttsSettings.voice, ttsSettings.voiceW, ttsSettings.voiceM]
-  );
-
   const fetchAudioForLine = useCallback(
     async (line: ExamLine): Promise<string> => {
-      const voice = getVoiceForSpeaker(line.speaker);
-      const key = `${voice}|${ttsSettings.rate}|${line.spokenText}`;
+      const voice = getVoiceForSpeaker(ttsSettings, line.speaker);
+      const key = `${ttsSettings.provider}|${voice}|${ttsSettings.rate}|${line.spokenText}`;
       const cached = audioCacheRef.current.get(key);
       if (cached) return cached;
       const base64 = await window.echoAPI.tts.synthesize(line.spokenText, voice);
       audioCacheRef.current.set(key, base64);
       return base64;
     },
-    [getVoiceForSpeaker, ttsSettings.rate]
+    [ttsSettings]
   );
 
   // Stop any ongoing audio/timers cleanly
