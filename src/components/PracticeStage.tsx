@@ -363,8 +363,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      // Check combo-capable replay FIRST (e.g. Ctrl+R before plain R)
-      if (matchesKeyBinding(e, keybindings.replay)) {
+      // Check combo-capable replay FIRST (e.g. Ctrl+R before plain R), and dedicated playFromStart (default Tab)
+      if (
+        matchesKeyBinding(e, keybindings.replay) ||
+        matchesKeyBinding(e, keybindings.playFromStart)
+      ) {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) void replayAudio();
@@ -657,7 +660,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-zinc-300 transition-colors cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
-                <span>重播 ({formatKeyCode(keybindings.replay)})</span>
+                <span>重播 ({formatKeyCode(keybindings.playFromStart)})</span>
               </button>
               <span className="text-zinc-700">·</span>
               <span className="text-zinc-400">
@@ -805,7 +808,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>重播 ({formatKeyCode(keybindings.replay)})</span>
+                  <span>重播 ({formatKeyCode(keybindings.playFromStart)})</span>
                 </button>
 
                 <span className="text-[12px] text-zinc-500 ml-0.5">
@@ -850,7 +853,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 重播
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.playFromStart)}</kbd> 从头重播
         </span>
         <span className="text-zinc-700">·</span>
         <span>右键拖合词组</span>

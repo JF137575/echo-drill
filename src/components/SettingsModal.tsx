@@ -628,7 +628,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {
                       key: 'playPause',
                       label: '播放 / 暂停',
-                      desc: '全模式通用。练习区也可用 Tab 播放或暂停。',
+                      desc: '全模式通用：暂停或继续当前音频（实战模式兼作开始键）',
+                    },
+                    {
+                      key: 'playFromStart',
+                      label: '从头播放（打断重播）',
+                      desc: '每次按下都会打断当前音频并从开头重新播放（默认 Tab）',
                     },
                     {
                       key: 'confirmNext',

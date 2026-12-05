@@ -1,5 +1,7 @@
 import type { TTSProviderName, VoiceSelection, VoiceSettings } from '../../electron/tts/voiceSettings';
+import type { SynthesisSessionConfig } from '../../electron/types';
 export type { TTSProviderName, VoiceSelection, VoiceRole } from '../../electron/tts/voiceSettings';
+export type { SynthesisDifficulty, SynthesisSessionConfig } from '../../electron/types';
 
 export type UnitType = 'word' | 'phrase';
 
@@ -35,6 +37,7 @@ export interface CorpusSentence {
 
 export interface KeyBindings {
   playPause: string;
+  playFromStart: string;
   confirmNext: string;
   rewind: string;
   replay: string;
@@ -144,11 +147,6 @@ export interface OllamaModelInfo {
   name: string;
   size: number;
   parameterSize?: string;
-}
-
-export interface SynthesisSessionConfig {
-  randomVoiceEnabled: boolean;
-  voicePool: string[];
 }
 
 export interface DrillItem {

@@ -35,11 +35,12 @@ export interface CorpusSentence {
 }
 
 export interface KeyBindings {
-  playPause: string;    // Default "Space" (play / pause in all modes)
-  confirmNext: string;  // Default "Enter" (reveal & submit/next in Reading/Synthesis)
-  rewind: string;       // Default "KeyR" (previous sentence in Reading; section rewind in Exam)
-  replay: string;       // Default "Ctrl+KeyR" (instant replay current sentence in all modes)
-  skip: string;         // Default "KeyK" (skip section in Exam; Ctrl+skip skips single line)
+  playPause: string;      // Default "Space" (play / pause in all modes)
+  playFromStart: string;  // Default "Tab" (interrupt previous playback & replay from 0:00)
+  confirmNext: string;    // Default "Enter" (reveal & submit/next in Reading/Synthesis)
+  rewind: string;         // Default "KeyR" (previous sentence in Reading; section rewind in Exam)
+  replay: string;         // Default "Ctrl+KeyR" (global instant replay current sentence)
+  skip: string;           // Default "KeyK" (skip section in Exam; Ctrl+skip skips single line)
 }
 
 export interface SoundSettings {
@@ -134,9 +135,12 @@ export interface AppSettings {
   display: { zoomPercent: number };
 }
 
+export type SynthesisDifficulty = 'adaptive' | MaterialGenerateRequest['difficulty'];
+
 export interface SynthesisSessionConfig {
   randomVoiceEnabled: boolean;
   voicePool: string[];
+  difficulty?: SynthesisDifficulty;
 }
 
 export interface DrillItem {

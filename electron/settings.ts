@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   keybindings: {
     playPause: 'Space',
+    playFromStart: 'Tab',
     confirmNext: 'Enter',
     rewind: 'KeyR',
     replay: 'Ctrl+KeyR',
@@ -126,6 +127,10 @@ export class SettingsStore {
         if (!parsed._v4UnifiedKeysMigrated && !parsed?.keybindings?.playPause) {
           merged.keybindings = structuredClone(DEFAULT_SETTINGS.keybindings);
           extraFlags._v4UnifiedKeysMigrated = true;
+          needsSave = true;
+        }
+        if (!parsed?.keybindings?.playFromStart) {
+          merged.keybindings.playFromStart = DEFAULT_SETTINGS.keybindings.playFromStart;
           needsSave = true;
         }
 

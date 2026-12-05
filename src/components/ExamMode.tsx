@@ -779,7 +779,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           (target.isContentEditable || target.closest('input, textarea, select'))) return;
 
       let action: (() => void) | undefined;
-      if (matchesKeyBinding(event, keybindings.replay)) {
+      if (
+        matchesKeyBinding(event, keybindings.replay) ||
+        matchesKeyBinding(event, keybindings.playFromStart)
+      ) {
         action = handleReplayLineCtrlR;
       } else if (matchesKeyBinding(event, keybindings.rewind)) {
         action = handleRewindR;
@@ -802,6 +805,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     isAnyModalOpen,
     sections,
     keybindings.playPause,
+    keybindings.playFromStart,
     keybindings.replay,
     keybindings.rewind,
     keybindings.skip,

@@ -7,7 +7,7 @@ import { ReadingIntake } from './components/ReadingIntake';
 import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, DrillItem, PromptKey, WeaknessItem } from './types';
+import { AppSettings, DrillItem, PromptKey, SynthesisSessionConfig, WeaknessItem } from './types';
 import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
@@ -59,6 +59,7 @@ export function App() {
   const [synthesisActive, setSynthesisActive] = useState(false);
   const [synthesisFinished, setSynthesisFinished] = useState(false);
   const [synthesisOptions, setSynthesisOptions] = useState<SynthesisLaunchOptions>({
+    difficulty: 'adaptive',
     randomVoiceEnabled: false,
     voicePool: [],
     targetCount: null,
@@ -67,6 +68,7 @@ export function App() {
   const [synthesisItem, setSynthesisItem] = useState<DrillItem | null>(null);
   const [synthesisLoading, setSynthesisLoading] = useState(false);
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
+  const synthesisSessionIdRef = useRef(0);
 
   const refreshData = useCallback(async () => {
     const w = await window.echoAPI.db.listWeaknesses();
@@ -167,13 +169,20 @@ export function App() {
     }
   };
 
-  const loadNextSynthesis = useCallback(async () => {
+  const loadNextSynthesis = useCallback(async (config?: SynthesisSessionConfig) => {
+    const sessionId = synthesisSessionIdRef.current;
     setSynthesisLoading(true);
     setSynthesisError(null);
     try {
+      if (config) {
+        const { difficulty, randomVoiceEnabled, voicePool } = config;
+        await window.echoAPI.synthesis.configure({ difficulty, randomVoiceEnabled, voicePool });
+        if (synthesisSessionIdRef.current !== sessionId) return;
+      }
       const item = await window.echoAPI.synthesis.next();
-      setSynthesisItem(item);
+      if (synthesisSessionIdRef.current === sessionId) setSynthesisItem(item);
     } catch (err: any) {
+      if (synthesisSessionIdRef.current !== sessionId) return;
       if (String(err?.message || '').includes('NO_WEAKNESS_ITEMS')) {
         setSynthesisError('错词与词组强化库目前为空。请先在“读句模式”中标记一些生词或词组。');
       } else {
@@ -181,29 +190,26 @@ export function App() {
       }
       setSynthesisItem(null);
     } finally {
-      setSynthesisLoading(false);
+      if (synthesisSessionIdRef.current === sessionId) setSynthesisLoading(false);
     }
   }, []);
 
-  const handleStartSynthesis = async (opts: SynthesisLaunchOptions) => {
+  const handleStartSynthesis = (opts: SynthesisLaunchOptions) => {
+    synthesisSessionIdRef.current++;
     setSynthesisOptions(opts);
     setSynthesisActive(true);
     setSynthesisFinished(false);
     setSynthesisCompleted(0);
     setSynthesisItem(null);
-    setSynthesisError(null);
-
-    await window.echoAPI.synthesis.configure({
-      randomVoiceEnabled: opts.randomVoiceEnabled,
-      voicePool: opts.voicePool,
-    });
-    void loadNextSynthesis();
+    void loadNextSynthesis(opts);
   };
 
   const handleExitSynthesis = () => {
+    synthesisSessionIdRef.current++;
     setSynthesisActive(false);
     setSynthesisFinished(false);
     setSynthesisItem(null);
+    setSynthesisLoading(false);
     setSynthesisError(null);
   };
 
@@ -242,6 +248,7 @@ export function App() {
   ) => {
     if (!synthesisItem) return;
 
+    const sessionId = synthesisSessionIdRef.current;
     await window.echoAPI.db.submitResult({
       mode: 'synthesis',
       sentenceText: synthesisItem.text,
@@ -251,6 +258,7 @@ export function App() {
       targetNormalizedList: synthesisItem.targetNormalizedList,
     });
     void refreshData();
+    if (synthesisSessionIdRef.current !== sessionId) return;
 
     const nextDone = synthesisCompleted + 1;
     setSynthesisCompleted(nextDone);
@@ -444,7 +452,7 @@ export function App() {
             weaknessCount={weaknesses.length}
             ttsSettings={settings.tts}
             initialOptions={synthesisOptions}
-            onStart={(opts) => void handleStartSynthesis(opts)}
+            onStart={handleStartSynthesis}
             onGoReading={() => setMode('reading')}
           />
         ) : synthesisFinished ? (
@@ -470,7 +478,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleStartSynthesis(synthesisOptions)}
+                  onClick={() => handleStartSynthesis(synthesisOptions)}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
                 >
                   <span>再来一轮</span>
@@ -498,7 +506,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void loadNextSynthesis()}
+                  onClick={() => void loadNextSynthesis(synthesisCompleted === 0 ? synthesisOptions : undefined)}
                   className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
                 >
                   重试
