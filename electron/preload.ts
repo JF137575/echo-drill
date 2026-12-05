@@ -1,0 +1,63 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import { AppSettings, SubmitResultPayload } from './types';
+
+const api = {
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    update: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
+    resetKeybindings: () => ipcRenderer.invoke('settings:resetKeybindings'),
+  },
+  llm: {
+    listOllamaModels: (baseUrl?: string) => ipcRenderer.invoke('llm:listOllamaModels', baseUrl),
+    startOllama: () => ipcRenderer.invoke('llm:startOllama'),
+    stopOllama: () => ipcRenderer.invoke('llm:stopOllama'),
+    parseSentence: (sentence: string) => ipcRenderer.invoke('llm:parseSentence', sentence),
+    formatExamScript: (rawText: string) => ipcRenderer.invoke('llm:formatExamScript', rawText),
+  },
+  tts: {
+    listVoices: () => ipcRenderer.invoke('tts:listVoices'),
+    synthesize: (text: string, voiceOverride?: string) =>
+      ipcRenderer.invoke('tts:synthesize', text, voiceOverride),
+  },
+  db: {
+    listWeaknesses: () => ipcRenderer.invoke('db:listWeaknesses'),
+    deleteWeakness: (normalized: string) => ipcRenderer.invoke('db:deleteWeakness', normalized),
+    listCorpus: (limit?: number) => ipcRenderer.invoke('db:listCorpus', limit),
+    deleteCorpus: (id: string) => ipcRenderer.invoke('db:deleteCorpus', id),
+    submitResult: (payload: SubmitResultPayload) => ipcRenderer.invoke('db:submitResult', payload),
+  },
+  synthesis: {
+    configure: (config: { randomVoiceEnabled: boolean; voicePool: string[] }) =>
+      ipcRenderer.invoke('synthesis:configure', config),
+    next: () => ipcRenderer.invoke('synthesis:next'),
+    warmup: () => ipcRenderer.invoke('synthesis:warmup'),
+    status: () => ipcRenderer.invoke('synthesis:status'),
+    clear: () => ipcRenderer.invoke('synthesis:clear'),
+  },
+  exam: {
+    setGlobalRewind: (enabled: boolean) => ipcRenderer.invoke('exam:setGlobalRewind', enabled),
+  },
+  onGlobalExamRewind: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('global-exam-rewind', handler);
+    return () => {
+      ipcRenderer.removeListener('global-exam-rewind', handler);
+    };
+  },
+  onGlobalExamReplayLine: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('global-exam-replay-line', handler);
+    return () => {
+      ipcRenderer.removeListener('global-exam-replay-line', handler);
+    };
+  },
+  onNativeMouseSideButton: (cb: (direction: 'back' | 'forward') => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, dir: 'back' | 'forward') => cb(dir);
+    ipcRenderer.on('native-mouse-side-button', handler);
+    return () => {
+      ipcRenderer.removeListener('native-mouse-side-button', handler);
+    };
+  },
+};
+
+contextBridge.exposeInMainWorld('echoAPI', api);

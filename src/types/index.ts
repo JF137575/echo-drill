@@ -1,0 +1,171 @@
+export type UnitType = 'word' | 'phrase';
+
+export interface SemanticUnit {
+  id: string;
+  surface: string;
+  normalized: string;
+  unit_type: UnitType;
+  pos: string;
+  meaning: string;
+  isPunctuation?: boolean;
+  group_id?: string;
+}
+
+export interface WeaknessItem {
+  text: string;
+  normalized: string;
+  unit_type: UnitType;
+  accuracy: number;
+  consecutive_correct: number;
+  total_seen: number;
+  total_missed: number;
+  last_practiced_at: string;
+}
+
+export interface CorpusSentence {
+  id: string;
+  text: string;
+  units: SemanticUnit[];
+  source: 'reading_mode' | 'synthesis_mode';
+  created_at: string;
+}
+
+export interface KeyBindings {
+  replay: string;
+  reveal: string;
+  submit: string;
+  mouseSideSubmit: boolean;
+  mouseSideButton: 'any' | 'back' | 'forward';
+}
+
+export interface SoundSettings {
+  enabled: boolean;
+  volume: number;
+}
+
+export interface LLMSettings {
+  provider: 'ollama' | 'openai_compatible';
+  ollamaBaseUrl: string;
+  ollamaModel: string;
+  stopOllamaOnExit: boolean;
+  apiBaseUrl: string;
+  apiKey: string;
+  apiModel: string;
+}
+
+export interface TTSSettings {
+  provider: 'edge_neural';
+  voice: string;
+  voiceW: string;
+  voiceM: string;
+  rate: number;
+  proxyUrl: string;
+  examThinkPauseSec: number;
+  examReactPauseSec: number;
+}
+
+export interface AppSettings {
+  llm: LLMSettings;
+  tts: TTSSettings;
+  keybindings: KeyBindings;
+  sound: SoundSettings;
+}
+
+export interface TTSVoiceOption {
+  id: string;
+  label: string;
+  accent: 'US' | 'UK' | 'AU';
+  gender: 'Female' | 'Male';
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  size: number;
+  parameterSize?: string;
+}
+
+export interface SynthesisSessionConfig {
+  randomVoiceEnabled: boolean;
+  voicePool: string[];
+}
+
+export interface DrillItem {
+  id: string;
+  text: string;
+  units: SemanticUnit[];
+  targetNormalizedList: string[];
+  audioBase64?: string;
+  voiceId?: string;
+  speaker?: 'W' | 'M' | 'default';
+  mode: 'reading' | 'synthesis';
+}
+
+export interface SubmitResultPayload {
+  mode: 'reading' | 'synthesis';
+  sentenceText: string;
+  units: SemanticUnit[];
+  selectedUnitKeys: string[];
+  selectedUnitsMeta: Array<{
+    text: string;
+    normalized: string;
+    unit_type: UnitType;
+  }>;
+  targetNormalizedList?: string[];
+}
+
+export interface EchoAPI {
+  settings: {
+    get: () => Promise<AppSettings>;
+    update: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+    resetKeybindings: () => Promise<AppSettings>;
+  };
+  llm: {
+    listOllamaModels: (baseUrl?: string) => Promise<{
+      online: boolean;
+      models: OllamaModelInfo[];
+      error?: string;
+    }>;
+    startOllama: () => Promise<{ online: boolean; error?: string }>;
+    stopOllama: () => Promise<{ ok: boolean }>;
+    parseSentence: (sentence: string) => Promise<{
+      units: SemanticUnit[];
+      usedFallback: boolean;
+      error?: string;
+    }>;
+    formatExamScript: (rawText: string) => Promise<{
+      formatted: string;
+      usedFallback: boolean;
+      error?: string;
+    }>;
+  };
+  tts: {
+    listVoices: () => Promise<TTSVoiceOption[]>;
+    synthesize: (text: string, voiceOverride?: string) => Promise<string>;
+  };
+  db: {
+    listWeaknesses: () => Promise<WeaknessItem[]>;
+    deleteWeakness: (normalized: string) => Promise<{ ok: boolean }>;
+    listCorpus: (limit?: number) => Promise<CorpusSentence[]>;
+    deleteCorpus: (id: string) => Promise<{ ok: boolean }>;
+    submitResult: (payload: SubmitResultPayload) => Promise<{ updatedWeaknesses: WeaknessItem[] }>;
+  };
+  synthesis: {
+    configure: (config: SynthesisSessionConfig) => Promise<{ ok: boolean }>;
+    next: () => Promise<DrillItem>;
+    warmup: () => Promise<{ buffered: number; isRefilling: boolean }>;
+    status: () => Promise<{ buffered: number; isRefilling: boolean }>;
+    clear: () => Promise<{ ok: boolean }>;
+  };
+  exam: {
+    setGlobalRewind: (enabled: boolean) => Promise<{ ok: boolean; registered: boolean }>;
+  };
+  onGlobalExamRewind: (cb: () => void) => () => void;
+  onGlobalExamReplayLine: (cb: () => void) => () => void;
+  onNativeMouseSideButton: (cb: (direction: 'back' | 'forward') => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    echoAPI: EchoAPI;
+  }
+}

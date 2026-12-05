@@ -1,0 +1,102 @@
+export type UnitType = 'word' | 'phrase';
+
+export interface SemanticUnit {
+  id: string;
+  surface: string;
+  normalized: string;
+  unit_type: UnitType;
+  pos: string;
+  meaning: string;
+  isPunctuation?: boolean;
+  /** Shared across separated parts of a discontinuous phrase, e.g. "put ... in place" */
+  group_id?: string;
+}
+
+export interface WeaknessItem {
+  text: string;
+  normalized: string;
+  unit_type: UnitType;
+  accuracy: number;
+  consecutive_correct: number;
+  total_seen: number;
+  total_missed: number;
+  last_practiced_at: string;
+}
+
+export interface CorpusSentence {
+  id: string;
+  text: string;
+  units: SemanticUnit[];
+  source: 'reading_mode' | 'synthesis_mode';
+  created_at: string;
+}
+
+export interface KeyBindings {
+  replay: string;       // KeyboardEvent.code e.g. "Tab"
+  reveal: string;       // KeyboardEvent.code e.g. "Space"
+  submit: string;       // KeyboardEvent.code e.g. "Enter"
+  mouseSideSubmit: boolean;
+  mouseSideButton: 'any' | 'back' | 'forward';
+}
+
+export interface SoundSettings {
+  enabled: boolean;
+  volume: number;       // 0.0 - 1.0
+}
+
+export interface LLMSettings {
+  provider: 'ollama' | 'openai_compatible';
+  ollamaBaseUrl: string;
+  ollamaModel: string;
+  stopOllamaOnExit: boolean;
+  apiBaseUrl: string;
+  apiKey: string;
+  apiModel: string;
+}
+
+export interface TTSSettings {
+  provider: 'edge_neural';
+  voice: string;        // Default voice (used when no speaker prefix, and by Reading/Synthesis modes)
+  voiceW: string;       // Exam mode W: voice (default en-US-JennyNeural)
+  voiceM: string;       // Exam mode M: voice (default en-US-GuyNeural)
+  rate: number;         // -30 to +30 (%)
+  proxyUrl: string;     // optional e.g. http://127.0.0.1:7897
+  examThinkPauseSec: number;    // Pause before section chime for thinking (default 3.5s)
+  examReactPauseSec: number;    // Pause after section chime for reaction (default 1.2s)
+}
+
+export interface AppSettings {
+  llm: LLMSettings;
+  tts: TTSSettings;
+  keybindings: KeyBindings;
+  sound: SoundSettings;
+}
+
+export interface SynthesisSessionConfig {
+  randomVoiceEnabled: boolean;
+  voicePool: string[];
+}
+
+export interface DrillItem {
+  id: string;
+  text: string;
+  units: SemanticUnit[];
+  targetNormalizedList: string[];
+  audioBase64?: string;
+  voiceId?: string;
+  speaker?: 'W' | 'M' | 'default';
+  mode: 'reading' | 'synthesis';
+}
+
+export interface SubmitResultPayload {
+  mode: 'reading' | 'synthesis';
+  sentenceText: string;
+  units: SemanticUnit[];
+  selectedUnitKeys: string[]; // normalized keys selected as missed/unknown
+  selectedUnitsMeta: Array<{
+    text: string;
+    normalized: string;
+    unit_type: UnitType;
+  }>;
+  targetNormalizedList?: string[];
+}

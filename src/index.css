@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0d0e11;
+    color: #e6e8ee;
+    font-family: 'Inter', 'SF Pro Display', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Custom restrained dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Emerald green glow for selected words & phrases */
+.unit-selected {
+  color: #6ee7b7 !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(52, 211, 153, 0.55) !important;
+  box-shadow:
+    0 0 18px rgba(16, 185, 129, 0.28),
+    0 0 6px rgba(52, 211, 153, 0.22),
+    inset 0 0 12px rgba(16, 185, 129, 0.12) !important;
+}
+
+.unit-selected .unit-word {
+  color: #6ee7b7;
+  text-shadow: 0 0 14px rgba(52, 211, 153, 0.55);
+}
+
+.unit-selected .unit-meta {
+  color: rgba(167, 243, 208, 0.85);
+}
+
+/* Subtle breathing waveform bars for Masked audio playback */
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 0.95;
+  }
+}
+
+.wave-bar {
+  animation: wavePulse 1.15s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Smooth mask dissolve & sentence reveal */
+@keyframes revealFade {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(4px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-reveal {
+  animation: revealFade 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes maskEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-mask-enter {
+  animation: maskEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
