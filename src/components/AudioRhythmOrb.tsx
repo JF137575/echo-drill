@@ -17,77 +17,23 @@ const CONTOUR_POINTS = 64;
 const RHYTHM_BARS = 13;
 
 interface GlassPalette {
-  blobA: string;
-  blobB: string;
-  rimBottom: string;
-  waveMain: string;
-  waveGlow: string;
-  barFill: string;
-  outerHalo: string;
+  tint: string;
+  light: string;
 }
 
-function getGlassPalette(
-  phase: ExamPhase,
-  speaker: SpeakerRole,
-  isSpeaking: boolean,
-  isPaused: boolean
-): GlassPalette {
-  if (
-    !isPaused &&
-    (phase === 'think_pause' || phase === 'section_chime_wait' || phase === 'intro_wait')
-  ) {
-    return {
-      blobA: 'rgba(251, 191, 36, 0.20)',
-      blobB: 'rgba(217, 119, 6, 0.14)',
-      rimBottom: 'rgba(251, 191, 36, 0.28)',
-      waveMain: 'rgba(253, 230, 138, 0.85)',
-      waveGlow: 'rgba(251, 191, 36, 0.22)',
-      barFill: 'rgba(251, 191, 36, 0.26)',
-      outerHalo: 'rgba(251, 191, 36, 0.06)',
-    };
-  }
-  if (isSpeaking && !isPaused) {
-    if (speaker === 'M') {
-      return {
-        blobA: 'rgba(56, 189, 248, 0.22)',
-        blobB: 'rgba(14, 165, 233, 0.14)',
-        rimBottom: 'rgba(56, 189, 248, 0.28)',
-        waveMain: 'rgba(186, 230, 253, 0.90)',
-        waveGlow: 'rgba(56, 189, 248, 0.24)',
-        barFill: 'rgba(56, 189, 248, 0.28)',
-        outerHalo: 'rgba(56, 189, 248, 0.07)',
-      };
-    }
-    return {
-      blobA: 'rgba(52, 211, 153, 0.22)',
-      blobB: 'rgba(16, 185, 129, 0.14)',
-      rimBottom: 'rgba(52, 211, 153, 0.28)',
-      waveMain: 'rgba(167, 243, 208, 0.92)',
-      waveGlow: 'rgba(52, 211, 153, 0.24)',
-      barFill: 'rgba(52, 211, 153, 0.28)',
-      outerHalo: 'rgba(52, 211, 153, 0.07)',
-    };
-  }
-  return {
-    blobA: 'rgba(52, 211, 153, 0.08)',
-    blobB: 'rgba(113, 113, 122, 0.08)',
-    rimBottom: 'rgba(255, 255, 255, 0.09)',
-    waveMain: 'rgba(212, 212, 216, 0.65)',
-    waveGlow: 'rgba(255, 255, 255, 0.10)',
-    barFill: 'rgba(255, 255, 255, 0.12)',
-    outerHalo: 'rgba(0, 0, 0, 0)',
-  };
+const GLASS_PALETTES: Record<'idle' | 'wait' | 'M' | 'W', GlassPalette> = {
+  idle: { tint: '119, 129, 143', light: '222, 225, 231' },
+  wait: { tint: '232, 162, 68', light: '253, 224, 153' },
+  M: { tint: '65, 166, 221', light: '186, 230, 253' },
+  W: { tint: '56, 190, 146', light: '167, 243, 208' },
+};
+
+function rgba(rgb: string, alpha: number) {
+  return `rgba(${rgb}, ${alpha})`;
 }
 
-function buildLiquidPath(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  radius: number,
-  t: number,
-  energy: number
-) {
-  const amp = 0.35 + energy * 2.8;
+function buildLiquidPath(t: number, energy: number) {
+  const amp = 0.011 + energy * 0.079;
   const pts: Array<{ x: number; y: number }> = [];
 
   for (let i = 0; i < CONTOUR_POINTS; i++) {
@@ -95,14 +41,14 @@ function buildLiquidPath(
     const w1 = Math.sin(angle * 3 + t * 2.2) * 0.54;
     const w2 = Math.cos(angle * 2 - t * 1.6) * 0.32;
     const w3 = Math.sin(angle * 5 + t * 3.3) * 0.14;
-    const r = radius + (w1 + w2 + w3) * amp;
+    const r = 1 + (w1 + w2 + w3) * amp;
     pts.push({
-      x: cx + Math.cos(angle) * r,
-      y: cy + Math.sin(angle) * r,
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r,
     });
   }
 
-  ctx.beginPath();
+  const path = new Path2D();
   for (let i = 0; i < pts.length; i++) {
     const curr = pts[i];
     const next = pts[(i + 1) % pts.length];
@@ -110,11 +56,91 @@ function buildLiquidPath(
     const midY = (curr.y + next.y) / 2;
     if (i === 0) {
       const prev = pts[pts.length - 1];
-      ctx.moveTo((prev.x + curr.x) / 2, (prev.y + curr.y) / 2);
+      path.moveTo((prev.x + curr.x) / 2, (prev.y + curr.y) / 2);
     }
-    ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+    path.quadraticCurveTo(curr.x, curr.y, midX, midY);
   }
+  path.closePath();
+  return path;
+}
+
+function drawLiquidLayer(
+  ctx: CanvasRenderingContext2D,
+  level: number,
+  tilt: number,
+  tint: string,
+  opacity: number
+) {
+  const body = ctx.createLinearGradient(-0.68, level - 0.18, 0.5, 0.97);
+  body.addColorStop(0, rgba(tint, opacity));
+  body.addColorStop(0.52, rgba(tint, opacity * 0.58));
+  body.addColorStop(1, rgba(tint, 0));
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-1.16, level + tilt);
+  ctx.bezierCurveTo(-0.53, level - tilt * 2, 0.39, level + tilt * 1.7, 1.16, level - tilt);
+  ctx.lineTo(1.16, 1.12);
+  ctx.lineTo(-1.16, 1.12);
   ctx.closePath();
+  ctx.fill();
+}
+
+function drawGlass(
+  ctx: CanvasRenderingContext2D,
+  center: number,
+  radius: number,
+  time: number,
+  energy: number,
+  palette: GlassPalette
+) {
+  ctx.save();
+  ctx.translate(center, center);
+  ctx.scale(radius, radius);
+
+  const outline = buildLiquidPath(time, energy);
+  ctx.save();
+  ctx.clip(outline);
+
+  const shell = ctx.createRadialGradient(-0.34, -0.48, 0.05, 0, 0, 1.08);
+  shell.addColorStop(0, '#2d323a');
+  shell.addColorStop(0.52, '#20242c');
+  shell.addColorStop(1, '#121419');
+  ctx.fillStyle = shell;
+  ctx.fillRect(-1.11, -1.11, 2.22, 2.22);
+
+  const rearSwell = Math.sin(time * 0.71);
+  const frontSwell = Math.cos(time * 0.88);
+  drawLiquidLayer(
+    ctx,
+    -0.09 + rearSwell * 0.1,
+    0.23 + energy * 0.13 + frontSwell * 0.05,
+    palette.tint,
+    0.11 + energy * 0.09
+  );
+  drawLiquidLayer(
+    ctx,
+    0.24 + frontSwell * 0.12,
+    -0.25 - energy * 0.15 + rearSwell * 0.06,
+    palette.tint,
+    0.14 + energy * 0.12
+  );
+
+  const tintX = 0.28 + rearSwell * 0.18;
+  const tint = ctx.createRadialGradient(tintX, 0.54, 0, tintX, 0.54, 0.77);
+  tint.addColorStop(0, rgba(palette.tint, 0.12 + energy * 0.15));
+  tint.addColorStop(1, rgba(palette.tint, 0));
+  ctx.fillStyle = tint;
+  ctx.fillRect(-1.11, -1.11, 2.22, 2.22);
+  ctx.restore();
+
+  const rim = ctx.createLinearGradient(-0.72, -0.92, 0.53, 0.93);
+  rim.addColorStop(0, 'rgba(216, 224, 238, 0.24)');
+  rim.addColorStop(0.54, 'rgba(216, 224, 238, 0.08)');
+  rim.addColorStop(1, rgba(palette.tint, 0.24 + energy * 0.1));
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 0.029;
+  ctx.stroke(outline);
+  ctx.restore();
 }
 
 export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
@@ -143,6 +169,8 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
 
     const smoothBars = new Float32Array(RHYTHM_BARS);
     const waveSamples = new Float32Array(28);
+    const targetBars = new Float32Array(RHYTHM_BARS);
+    const targetWave = new Float32Array(waveSamples.length);
     let freqBuf: Uint8Array<ArrayBuffer> | null = null;
     let timeBuf: Uint8Array<ArrayBuffer> | null = null;
 
@@ -169,14 +197,19 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
           curPhase === 'section_chime_wait' ||
           curPhase === 'intro_wait');
 
-      const palette = getGlassPalette(curPhase, curSpeaker, speaking, paused);
+      const isPlaying = speaking && !paused;
+      const speakerPalette = curSpeaker === 'M' ? GLASS_PALETTES.M : GLASS_PALETTES.W;
+      const palette = isWaitPhase
+        ? GLASS_PALETTES.wait
+        : isPlaying
+          ? speakerPalette
+          : GLASS_PALETTES.idle;
 
-      // 1. Sample real-time audio amplitude, rhythm bars, and wave samples
       let targetEnergy = 0;
-      const targetBars = new Float32Array(RHYTHM_BARS);
-      const targetWave = new Float32Array(waveSamples.length);
+      targetBars.fill(0);
+      targetWave.fill(0);
 
-      if (speaking && !paused) {
+      if (isPlaying) {
         const analyser = analyserRef.current;
         let hasLiveSignal = false;
 
@@ -256,93 +289,26 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
         waveSamples[i] += (targetWave[i] - waveSamples[i]) * 0.34;
       }
 
-      // 2. Render Matte Smoked Dark Glass Orb (native to #0D0E11 / #14161B)
       ctx.clearRect(0, 0, LOGICAL_SIZE, LOGICAL_SIZE);
       const cx = LOGICAL_SIZE / 2;
       const cy = LOGICAL_SIZE / 2;
       const dynamicRadius = BASE_RADIUS + smoothEnergy * 3.8;
+      drawGlass(ctx, cx, dynamicRadius, phaseTime, smoothEnergy, palette);
 
-      // Very understated outer ambient halo
-      if (palette.outerHalo !== 'rgba(0, 0, 0, 0)') {
-        const haloGrad = ctx.createRadialGradient(
-          cx,
-          cy,
-          dynamicRadius * 0.72,
-          cx,
-          cy,
-          dynamicRadius + 10
-        );
-        haloGrad.addColorStop(0, palette.outerHalo);
-        haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = haloGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, dynamicRadius + 10, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Organic liquid glass contour & clipped interior
-      ctx.save();
-      buildLiquidPath(ctx, cx, cy, dynamicRadius, phaseTime, smoothEnergy);
-
-      // Matte smoked dark glass fill matching #14161B surface
-      const baseGrad = ctx.createRadialGradient(
-        cx - dynamicRadius * 0.22,
-        cy - dynamicRadius * 0.25,
-        2,
-        cx,
-        cy,
-        dynamicRadius * 1.05
-      );
-      baseGrad.addColorStop(0, 'rgba(36, 41, 50, 0.86)');
-      baseGrad.addColorStop(0.65, 'rgba(20, 22, 27, 0.92)');
-      baseGrad.addColorStop(1, 'rgba(13, 14, 17, 0.96)');
-      ctx.fillStyle = baseGrad;
-      ctx.fill();
-
-      ctx.clip();
-
-      // Subtle drifting frosted internal fluid tints
-      const drift1X = cx + Math.cos(phaseTime * 0.8) * (8 + smoothEnergy * 6);
-      const drift1Y = cy + Math.sin(phaseTime * 0.7) * (8 + smoothEnergy * 5);
-      const g1 = ctx.createRadialGradient(
-        drift1X,
-        drift1Y,
-        2,
-        drift1X,
-        drift1Y,
-        dynamicRadius * 0.95
-      );
-      g1.addColorStop(0, palette.blobA);
-      g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = g1;
-      ctx.fillRect(0, 0, LOGICAL_SIZE, LOGICAL_SIZE);
-
-      const drift2X = cx + Math.cos(-phaseTime * 0.6 + 2.2) * (10 + smoothEnergy * 5);
-      const drift2Y = cy + Math.sin(-phaseTime * 0.85 + 1.3) * (9 + smoothEnergy * 4);
-      const g2 = ctx.createRadialGradient(
-        drift2X,
-        drift2Y,
-        2,
-        drift2X,
-        drift2Y,
-        dynamicRadius * 0.85
-      );
-      g2.addColorStop(0, palette.blobB);
-      g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = g2;
-      ctx.fillRect(0, 0, LOGICAL_SIZE, LOGICAL_SIZE);
-
-      // 3. Live Rhythm / Waveform across the orb face
-      if (speaking && !paused) {
+      if (isPlaying) {
         const spanW = dynamicRadius * 1.36;
         const leftX = cx - spanW / 2;
 
-        // Subtle cadence bars
+        const barFill = ctx.createLinearGradient(0, cy - 11.25, 0, cy + 11.25);
+        barFill.addColorStop(0, rgba(palette.light, 0.34));
+        barFill.addColorStop(0.5, rgba(palette.tint, 0.16));
+        barFill.addColorStop(1, rgba(palette.light, 0.26));
+        ctx.fillStyle = barFill;
+
         const stepX = spanW / (RHYTHM_BARS - 1);
         for (let i = 0; i < RHYTHM_BARS; i++) {
           const barH = 2.5 + smoothBars[i] * 20;
           const bx = leftX + i * stepX;
-          ctx.fillStyle = palette.barFill;
           ctx.beginPath();
           ctx.roundRect(bx - 0.85, cy - barH / 2, 1.7, barH, 1);
           ctx.fill();
@@ -368,13 +334,11 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
           ctx.stroke();
         };
 
-        drawWaveCurve(3.4, palette.waveGlow);
-        drawWaveCurve(1.4, palette.waveMain);
+        drawWaveCurve(2.8, rgba(palette.tint, 0.18));
+        drawWaveCurve(1.35, rgba(palette.light, 0.9));
         ctx.restore();
       } else if (!isWaitPhase) {
-        // Minimal Play icon inside smoked glass
-        ctx.save();
-        ctx.fillStyle = 'rgba(228, 228, 231, 0.78)';
+        ctx.fillStyle = rgba(palette.light, 0.8);
         ctx.beginPath();
         const triSize = 8;
         ctx.moveTo(cx - triSize * 0.4, cy - triSize * 0.7);
@@ -382,9 +346,7 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
         ctx.lineTo(cx - triSize * 0.4, cy + triSize * 0.7);
         ctx.closePath();
         ctx.fill();
-        ctx.restore();
       } else {
-        // Calm subtle amber wave during countdown wait
         ctx.save();
         const spanW = dynamicRadius * 1.05;
         ctx.beginPath();
@@ -397,53 +359,30 @@ export const AudioRhythmOrb: React.FC<AudioRhythmOrbProps> = ({
           else ctx.lineTo(x, y);
         }
         ctx.lineWidth = 1.4;
-        ctx.strokeStyle = palette.waveMain;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = rgba(palette.light, 0.87);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Whisper-soft matte top sheen (restrained — blends into dark UI without glossy marble glare)
-      const satinGrad = ctx.createLinearGradient(
-        cx,
-        cy - dynamicRadius,
-        cx,
-        cy - dynamicRadius * 0.1
-      );
-      satinGrad.addColorStop(0, 'rgba(255, 255, 255, 0.09)');
-      satinGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = satinGrad;
-      ctx.fillRect(0, 0, LOGICAL_SIZE, LOGICAL_SIZE);
-
-      ctx.restore();
-
-      // Restrained hairline glass rim matching EchoDrill border/[0.08–0.16]
-      const rimGrad = ctx.createLinearGradient(
-        cx - dynamicRadius,
-        cy - dynamicRadius,
-        cx + dynamicRadius,
-        cy + dynamicRadius
-      );
-      rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
-      rimGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.07)');
-      rimGrad.addColorStop(1, palette.rimBottom);
-
-      buildLiquidPath(ctx, cx, cy, dynamicRadius, phaseTime, smoothEnergy);
-      ctx.strokeStyle = rimGrad;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Circular countdown ring during think/chime wait
       if (isWaitPhase && typeof cdProg === 'number') {
         const clamped = Math.max(0, Math.min(1, cdProg));
+        const ringRadius = dynamicRadius + 5;
         ctx.save();
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = rgba(palette.tint, 0.16);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = rgba(palette.light, 0.75);
+        ctx.lineWidth = 1.35;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(
           cx,
           cy,
-          dynamicRadius + 4.5,
+          ringRadius,
           -Math.PI / 2,
           -Math.PI / 2 + Math.PI * 2 * clamped
         );
