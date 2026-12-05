@@ -79,6 +79,7 @@ export class SettingsStore {
         const extraFlags: Record<string, unknown> = {};
         if (parsed._v2Migrated) extraFlags._v2Migrated = true;
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
+        if (parsed._v4ExamDiverseMigrated) extraFlags._v4ExamDiverseMigrated = true;
 
         // Migrate v1 default (Enter + mouseSideSubmit) to v2 default (Space for both reveal & next)
         if (!parsed._v2Migrated && parsed?.keybindings?.submit === 'Enter') {
@@ -88,15 +89,17 @@ export class SettingsStore {
           needsSave = true;
         }
 
-        // Upgrade previous built-in examGenerate prompt (content-only) to unified script+questions schema
+        // Upgrade previous built-in examGenerate prompt to unified multi-scenario script+questions schema
         if (
-          !parsed._v3ExamQuizMigrated &&
+          !parsed._v4ExamDiverseMigrated &&
           typeof merged.prompts?.examGenerate === 'string' &&
-          !merged.prompts.examGenerate.includes('"questions"') &&
-          merged.prompts.examGenerate.includes('Do NOT include section headers')
+          !merged.prompts.examGenerate.includes('SCENARIO DIVERSITY') &&
+          (merged.prompts.examGenerate.includes('Do NOT include section headers') ||
+            merged.prompts.examGenerate.includes('matching the topic, CEFR'))
         ) {
           merged.prompts.examGenerate = DEFAULT_PROMPTS.examGenerate;
           extraFlags._v3ExamQuizMigrated = true;
+          extraFlags._v4ExamDiverseMigrated = true;
           needsSave = true;
         }
 

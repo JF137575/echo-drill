@@ -15,12 +15,15 @@ import {
   X,
   Loader2,
   ListChecks,
+  Subtitles,
 } from 'lucide-react';
 import { ExamQuestion, TTSSettings } from '../types';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker } from '../utils/tts';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
 import { ExamQuizStage } from './ExamQuizStage';
+import { AudioRhythmOrb } from './AudioRhythmOrb';
+import { LiveSubtitle } from './LiveSubtitle';
 
 export type SpeakerRole = 'W' | 'M' | 'default';
 
@@ -165,8 +168,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const [lineIdx, setLineIdx] = useState(0);
   const [phase, setPhase] = useState<ExamPhase>('ready');
   const [isPaused, setIsPaused] = useState(false);
+  const [showSubtitle, setShowSubtitle] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
   const [countdownLabel, setCountdownLabel] = useState<string>('');
+  const [countdownProgress, setCountdownProgress] = useState<number | null>(null);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
 
   // AI Format Converter mini-tool state
@@ -181,6 +186,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const runIdRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const activeSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const previewSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const phaseRef = useRef<ExamPhase>('ready');
   const sectionIdxRef = useRef(0);
@@ -206,8 +215,46 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     [ttsSettings]
   );
 
+  const attachAnalyser = useCallback(
+    (audio: HTMLAudioElement): MediaElementAudioSourceNode | null => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+          analyserRef.current = null;
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        if (!analyserRef.current) {
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          analyser.smoothingTimeConstant = 0.72;
+          analyser.connect(ctx.destination);
+          analyserRef.current = analyser;
+        }
+        const source = ctx.createMediaElementSource(audio);
+        source.connect(analyserRef.current);
+        return source;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
   // Stop any ongoing audio/timers cleanly
   const stopPreviewAudio = useCallback(() => {
+    if (previewSourceRef.current) {
+      try {
+        previewSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      previewSourceRef.current = null;
+    }
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       previewAudioRef.current.onended = null;
@@ -219,6 +266,14 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
   const abortPlayback = useCallback(() => {
     runIdRef.current++;
+    if (activeSourceRef.current) {
+      try {
+        activeSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      activeSourceRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
@@ -231,6 +286,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     }
     setIsSpeakingAudio(false);
     setCountdownLabel('');
+    setCountdownProgress(null);
     if (pauseResumeResolverRef.current) {
       const res = pauseResumeResolverRef.current;
       pauseResumeResolverRef.current = null;
@@ -242,6 +298,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   useEffect(() => {
     return () => {
       abortPlayback();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => {});
+      }
+      audioCtxRef.current = null;
+      analyserRef.current = null;
     };
   }, [abortPlayback]);
 
@@ -288,6 +349,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
         if (labelPrefix) {
           setCountdownLabel(`${labelPrefix} ${(remaining / 1000).toFixed(1)}s`);
+          setCountdownProgress(totalMs > 0 ? Math.max(0, Math.min(1, remaining / totalMs)) : 0);
         }
 
         const chunk = Math.min(step, remaining);
@@ -297,6 +359,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
         }
       }
       setCountdownLabel('');
+      setCountdownProgress(null);
       return runIdRef.current === runId;
     },
     []
@@ -312,8 +375,18 @@ export const ExamMode: React.FC<ExamModeProps> = ({
         return await new Promise<boolean>((resolve) => {
           const audio = new Audio(src);
           audioRef.current = audio;
+          const source = attachAnalyser(audio);
+          activeSourceRef.current = source;
 
           const finish = (ok: boolean) => {
+            if (activeSourceRef.current === source) {
+              try {
+                source?.disconnect();
+              } catch {
+                // ignore
+              }
+              activeSourceRef.current = null;
+            }
             if (audioRef.current === audio) audioRef.current = null;
             setIsSpeakingAudio(false);
             resolve(ok && runIdRef.current === runId);
@@ -362,7 +435,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
         });
       }
     },
-    [fetchAudioForLine]
+    [fetchAudioForLine, attachAnalyser]
   );
 
   /**
@@ -587,24 +660,30 @@ export const ExamMode: React.FC<ExamModeProps> = ({
         const src = await fetchAudioForLine(line);
         const audio = new Audio(src);
         previewAudioRef.current = audio;
-        audio.onended = () => {
+        const source = attachAnalyser(audio);
+        previewSourceRef.current = source;
+        const cleanupPreview = () => {
+          if (previewSourceRef.current === source) {
+            try {
+              source?.disconnect();
+            } catch {
+              // ignore
+            }
+            previewSourceRef.current = null;
+          }
           if (previewAudioRef.current === audio) {
             previewAudioRef.current = null;
             setPreviewLineId(null);
           }
         };
-        audio.onerror = () => {
-          if (previewAudioRef.current === audio) {
-            previewAudioRef.current = null;
-            setPreviewLineId(null);
-          }
-        };
+        audio.onended = cleanupPreview;
+        audio.onerror = cleanupPreview;
         await audio.play();
       } catch {
         setPreviewLineId(null);
       }
     },
-    [fetchAudioForLine, handlePauseAudio, stopPreviewAudio]
+    [fetchAudioForLine, handlePauseAudio, stopPreviewAudio, attachAnalyser]
   );
 
   const isAnyModalOpen = isModalOpen || generatorOpen || formatterOpen;
@@ -1041,6 +1120,9 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           isPaused={isPaused}
           isSpeakingAudio={isSpeakingAudio}
           countdownLabel={countdownLabel}
+          countdownProgress={countdownProgress}
+          analyserRef={analyserRef}
+          audioRef={audioRef}
           showTranscript={showTranscript}
           isInputBlocked={isAnyModalOpen}
           previewLineId={previewLineId}
@@ -1108,6 +1190,18 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setShowSubtitle((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
+                showSubtitle
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-[#14161B] hover:bg-[#1B1E25] border-white/[0.08] text-zinc-300'
+              }`}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span>{showSubtitle ? '隐藏字幕' : '实时字幕'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowTranscript((v) => !v)}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-zinc-300 transition-colors cursor-pointer"
             >
@@ -1135,7 +1229,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       </div>
 
       {/* Main Center Stage */}
-      <div className="flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-4 my-4 overflow-hidden">
+      <div className="relative flex-1 w-full max-w-4xl flex flex-col items-center justify-center gap-4 my-4 overflow-hidden">
         <div className="w-full max-w-xl rounded-xl bg-[#14161B] border border-white/[0.08] px-8 py-8 flex flex-col items-center gap-6">
           {/* Speaker & Phase Indicator */}
           <div className="flex items-center gap-2">
@@ -1155,44 +1249,21 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             <span className="text-[13px] text-zinc-400 tabular-nums">{statusText}</span>
           </div>
 
-          {/* Understated Audio Indicator / Finished Mark */}
+          {/* Audio Rhythm Orb / Finished Mark */}
           {phase === 'finished' ? (
             <div className="w-11 h-11 rounded-lg bg-emerald-500/12 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Check className="w-5 h-5" />
             </div>
           ) : (
-            <div className="flex items-center justify-center gap-[5px] h-10">
-              {[
-                { h: 0.36, d: 0.94 },
-                { h: 0.7, d: 1.12 },
-                { h: 0.96, d: 0.86 },
-                { h: 0.58, d: 1.06 },
-                { h: 0.88, d: 0.92 },
-                { h: 0.44, d: 1.18 },
-                { h: 0.84, d: 0.88 },
-                { h: 0.52, d: 1.08 },
-                { h: 0.72, d: 0.96 },
-                { h: 0.36, d: 1.14 },
-              ].map((bar, i) => (
-                <span
-                  key={i}
-                  style={
-                    {
-                      height: `${Math.round(bar.h * 34)}px`,
-                      animationDelay: `${i * 70}ms`,
-                      '--wave-dur': `${bar.d}s`,
-                    } as React.CSSProperties
-                  }
-                  className={`w-[2.5px] rounded-full transition-colors duration-200 ${
-                    isSpeakingAudio && !isPaused
-                      ? 'bg-emerald-400/90 wave-bar'
-                      : phase === 'think_pause' || phase === 'section_chime_wait' || phase === 'intro_wait'
-                      ? 'bg-amber-400/65'
-                      : 'bg-zinc-700'
-                  }`}
-                />
-              ))}
-            </div>
+            <AudioRhythmOrb
+              analyserRef={analyserRef}
+              isSpeaking={isSpeakingAudio && !isPaused}
+              isPaused={isPaused}
+              phase={phase}
+              speaker={currentLine?.speaker ?? 'default'}
+              countdownProgress={countdownProgress}
+              onClick={handleTogglePlayPause}
+            />
           )}
 
           {/* Primary Controls */}
@@ -1295,6 +1366,14 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             ))}
           </div>
         )}
+        {/* Cinema-style floating live subtitle at bottom of classic stage */}
+        <LiveSubtitle
+          visible={showSubtitle}
+          phase={phase}
+          isPaused={isPaused}
+          currentLine={currentLine}
+          audioRef={audioRef}
+        />
       </div>
 
       {/* Bottom Hint Bar */}

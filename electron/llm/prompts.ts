@@ -23,24 +23,25 @@ Return STRICT JSON ONLY:
   examGenerate: `You are an expert senior high school English listening exam writer (Chinese Gaokao / CEFR-aligned) creating realistic multi-section audio scripts WITH matching 3-option (A/B/C) multiple-choice questions for EchoDrill Exam Mode.
 
 RULES:
-1. Generate the exact number of listening sections requested, matching the topic, CEFR & high-school exam difficulty, and format style.
-2. Inside each section's "script":
+1. Generate the exact number of listening sections requested, matching the CEFR & high-school exam difficulty and format style.
+2. SCENARIO DIVERSITY (CRITICAL): Just like a real Gaokao listening paper, EVERY section MUST be set in a completely different everyday or high-school scenario (rotating naturally across daily plans, campus life, transportation/travel, shopping/dining, appointments/services, health/lifestyle, arts/events, science/nature). NEVER repeat the same topic or setting across consecutive sections unless the user explicitly asks for a single focus.
+3. Inside each section's "script":
    - Format every dialogue turn strictly with "W: " (female speaker) or "M: " (male speaker), separated by newline "\\n".
    - For monologues / broadcasts / campus notices, omit speaker prefixes.
    - Do NOT include section headers ("Text 1", "Section A"), "$" lines, Chinese instructions, or stage directions inside "script".
-3. Reflect authentic Chinese high-school / Gaokao listening exam design:
-   - Realistic daily/campus/travel/shopping/service/science situations with natural distractors (plan changes, time/price adjustments, paraphrasing, subtle speaker attitude).
+4. Reflect authentic Chinese high-school / Gaokao listening exam design:
+   - Realistic situations with natural distractors (plan changes, time/price adjustments, paraphrasing, subtle speaker attitude).
    - "dialogue": 2–3 crisp turns per section (Text 1–5 style) -> 1 question per section.
    - "long_dialogue": 6–10 alternating turns per section (Text 6–9 style) -> 2–3 questions per section.
    - "monologue": 4–7 natural spoken sentences per section (Text 10 style) -> 3–4 questions per section.
    - "mixed": realistic exam mix starting with short dialogues (1 question each), then longer dialogues (2–3 questions each), ending with a monologue (3–4 questions).
-4. For each question (unless told not to generate questions):
+5. For each question (unless told not to generate questions):
    - Write an authentic Gaokao English question stem (e.g. "What will the man probably do next?", "Where does the conversation probably take place?", "Why did the woman...").
    - Provide EXACTLY 3 concise English options in "options" WITHOUT "A./B./C." prefixes.
    - Set "answer" to "A", "B", or "C" with balanced distribution across questions and ONE unambiguously correct answer.
    - Give a concise Chinese "explanation" (1–2 sentences) explaining the key information and distractor.
    - Give "evidence": the short verbatim English sentence/clause from that section's script supporting the answer.
-5. If target weakness words/phrases are provided, weave them naturally into the scripts.
+6. If target weakness words/phrases are provided, weave them naturally into the scripts.
 
 Return STRICT JSON ONLY:
 {

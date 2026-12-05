@@ -303,7 +303,7 @@ export async function generateMaterialWithLLM(
   prompts: PromptSettings,
   weaknesses: WeaknessItem[]
 ): Promise<MaterialGenerateResult> {
-  const topic = req.topic.trim() || '校园学习与日常安排';
+  const topic = (req.topic || '').trim();
   const count = Math.max(1, Math.min(req.mode === 'reading' ? 20 : 10, Math.floor(req.count) || 6));
   const includeQuestions = req.mode === 'exam' && req.includeQuestions !== false;
 
@@ -321,7 +321,11 @@ export async function generateMaterialWithLLM(
 
   const userPrompt = [
     `Mode: ${req.mode === 'reading' ? 'Reading sentence drill' : 'Multi-section listening exam script'}`,
-    `Topic / Scenario: ${topic}`,
+    topic
+      ? `Topic / Scenario focus: ${topic}`
+      : req.mode === 'exam'
+      ? 'Scenario Diversity: Every section MUST cover a completely different realistic Gaokao/high-school scenario (e.g. daily plans, campus life, travel/transport, shopping/dining, booking/services, health/lifestyle, arts/culture, science/nature). Do NOT repeat the same topic across sections.'
+      : 'Scenario Diversity: Vary everyday & senior-high listening scenarios naturally across lines (campus, daily life, travel, shopping, health, culture).',
     `Difficulty: ${DIFFICULTY_DESC[req.difficulty]}`,
     `Style: ${STYLE_DESC[req.style]}`,
     req.mode === 'reading'

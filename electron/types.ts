@@ -79,7 +79,7 @@ export interface ExamQuestion {
 
 export interface MaterialGenerateRequest {
   mode: 'reading' | 'exam';
-  topic: string;
+  topic?: string;
   difficulty: 'a1_a2' | 'b1' | 'b1_b2' | 'b2';
   count: number;
   style: 'sentences' | 'dialogue' | 'long_dialogue' | 'monologue' | 'mixed';
