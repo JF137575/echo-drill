@@ -27,6 +27,40 @@ function getToggleGroupKey(unit: SemanticUnit): string {
   return unit.group_id ? `grp:${unit.group_id}` : `unit:${unit.id}`;
 }
 
+/**
+ * Expand multi-word AI phrase units (surface containing spaces) into individual
+ * word tiles linked by a shared `group_id`, so left-click selects/deselects
+ * the whole phrase while right-drag / right-click can pluck out individual words.
+ */
+function expandPhraseUnits(units: SemanticUnit[]): SemanticUnit[] {
+  const result: SemanticUnit[] = [];
+  for (const u of units) {
+    if (u.isPunctuation || !/\s/.test(u.surface.trim())) {
+      result.push(u);
+      continue;
+    }
+    const words = u.surface.trim().split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      result.push(u);
+      continue;
+    }
+    const aiGroupId = u.group_id || `ai_${u.id}`;
+    words.forEach((word, idx) => {
+      result.push({
+        id: `${u.id}_w${idx}`,
+        surface: word,
+        normalized: u.normalized,
+        pos: idx === 0 ? u.pos : '',
+        meaning: idx === 0 ? u.meaning : '',
+        unit_type: 'phrase',
+        group_id: aiGroupId,
+        isPunctuation: false,
+      });
+    });
+  }
+  return result;
+}
+
 /** Build phrase text from ordered unit IDs; inserts " ... " if separated by unselected words */
 function buildCustomGroupPhrase(allUnits: SemanticUnit[], memberIds: string[]): string {
   const memberSet = new Set(memberIds);
@@ -62,10 +96,15 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   bufferHint,
 }) => {
   const [phase, setPhase] = useState<'masked' | 'revealed'>('masked');
+  const [unitsState, setUnitsState] = useState<SemanticUnit[]>(() => expandPhraseUnits(item.units));
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [customGroups, setCustomGroups] = useState<Record<string, string[]>>({});
   const [rightDragPreviewIds, setRightDragPreviewIds] = useState<Set<string>>(new Set());
   const [hoveredGroupKey, setHoveredGroupKey] = useState<string | null>(null);
+
+  // Refs for synchronous access during pointer drags and keyboard shortcuts
+  const unitsStateRef = useRef<SemanticUnit[]>(unitsState);
+  unitsStateRef.current = unitsState;
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -112,6 +151,9 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
 
   // Reset state whenever the drill item changes
   useEffect(() => {
+    const expanded = expandPhraseUnits(item.units);
+    unitsStateRef.current = expanded;
+    setUnitsState(expanded);
     setPhase('masked');
     setSelectedIds(new Set());
     setCustomGroups({});
@@ -262,7 +304,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         // Mark all dissolved members as visited during this drag gesture so they don't immediately re-toggle
         for (const mid of memberIds) {
           visitedSetRef.current.add(`unit:${mid}`);
-          const mUnit = item.units.find((u) => u.id === mid);
+          const mUnit = unitsStateRef.current.find((u) => u.id === mid);
           if (mUnit) visitedSetRef.current.add(getToggleGroupKey(mUnit));
         }
 
@@ -282,7 +324,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
 
       // Standard toggle for non-custom-grouped unit
       const relatedIds = unit.group_id
-        ? item.units.filter((u) => u.group_id === unit.group_id).map((u) => u.id)
+        ? unitsStateRef.current.filter((u) => u.group_id === unit.group_id).map((u) => u.id)
         : [unit.id];
 
       setSelectedIds((prev) => {
@@ -320,7 +362,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       if (activeMembers.length === 0) continue;
       activeMembers.forEach((id) => consumedUnitIds.add(id));
 
-      const phraseText = buildCustomGroupPhrase(item.units, activeMembers);
+      const phraseText = buildCustomGroupPhrase(unitsStateRef.current, activeMembers);
       const norm = phraseText.trim().toLowerCase();
       if (!norm || seenNormalized.has(norm)) continue;
       seenNormalized.add(norm);
@@ -333,21 +375,46 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     }
 
     // 2. Emit remaining individually selected units / AI phrases
-    for (const u of item.units) {
+    const currentUnits = unitsStateRef.current;
+    for (const u of currentUnits) {
       if (u.isPunctuation || !currentSel.has(u.id) || consumedUnitIds.has(u.id)) continue;
+
+      if (u.group_id) {
+        const groupMembers = currentUnits.filter((m) => !m.isPunctuation && m.group_id === u.group_id);
+        const activeMembers = groupMembers.filter((m) => currentSel.has(m.id) && !consumedUnitIds.has(m.id));
+        if (activeMembers.length === 0) continue;
+
+        activeMembers.forEach((m) => consumedUnitIds.add(m.id));
+        const activeIds = activeMembers.map((m) => m.id);
+        const isWholeAiGroup = activeMembers.length === groupMembers.length;
+        const text = isWholeAiGroup
+          ? u.normalized || buildCustomGroupPhrase(currentUnits, activeIds)
+          : buildCustomGroupPhrase(currentUnits, activeIds);
+        const norm = text.trim().toLowerCase();
+        if (!norm || seenNormalized.has(norm)) continue;
+        seenNormalized.add(norm);
+        selectedKeys.push(norm);
+        selectedMeta.push({
+          text,
+          normalized: norm,
+          unit_type: activeMembers.length > 1 || isWholeAiGroup ? 'phrase' : 'word',
+        });
+        continue;
+      }
+
       const norm = u.normalized.trim().toLowerCase();
       if (!norm || seenNormalized.has(norm)) continue;
       seenNormalized.add(norm);
       selectedKeys.push(norm);
       selectedMeta.push({
-        text: u.group_id ? u.normalized : u.surface,
+        text: u.surface,
         normalized: norm,
         unit_type: u.unit_type,
       });
     }
 
     onSubmit(selectedKeys, selectedMeta);
-  }, [item.units, onSubmit]);
+  }, [onSubmit]);
 
   const handleReveal = useCallback(() => {
     if (phaseRef.current !== 'masked') return;
@@ -426,9 +493,30 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     const onPointerUp = () => {
       if (dragModeRef.current === 'right-group') {
         const pickedSet = rightDragIdsRef.current;
-        const orderedIds = item.units
+        const currentUnits = unitsStateRef.current;
+        const orderedIds = currentUnits
           .filter((u) => !u.isPunctuation && pickedSet.has(u.id))
           .map((u) => u.id);
+
+        if (orderedIds.length >= 1) {
+          // Detach picked units from any AI phrase group; clean up orphaned 1-word AI groups
+          const detached = currentUnits.map((u) =>
+            pickedSet.has(u.id) && u.group_id
+              ? { ...u, group_id: undefined, unit_type: 'word' as const, normalized: u.surface.toLowerCase() }
+              : u
+          );
+          const groupCounts = new Map<string, number>();
+          for (const u of detached) {
+            if (u.group_id) groupCounts.set(u.group_id, (groupCounts.get(u.group_id) ?? 0) + 1);
+          }
+          const nextUnits = detached.map((u) =>
+            u.group_id && (groupCounts.get(u.group_id) ?? 0) < 2
+              ? { ...u, group_id: undefined, unit_type: 'word' as const, normalized: u.surface.toLowerCase() }
+              : u
+          );
+          unitsStateRef.current = nextUnits;
+          setUnitsState(nextUnits);
+        }
 
         if (orderedIds.length >= 2) {
           const newGid = `cg_${++groupSeqRef.current}`;
@@ -450,7 +538,25 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             return next;
           });
         } else if (orderedIds.length === 1) {
-          // Single right-click selects the unit cleanly
+          // Remove from any existing custom group if single right-clicked, then select cleanly
+          const nextGroups: Record<string, string[]> = {};
+          let changedGroups = false;
+          for (const [gid, ids] of Object.entries(customGroupsRef.current)) {
+            if (ids.includes(orderedIds[0])) {
+              changedGroups = true;
+              const remaining = ids.filter((id) => id !== orderedIds[0]);
+              if (remaining.length >= 2) {
+                nextGroups[gid] = remaining;
+              }
+            } else {
+              nextGroups[gid] = ids;
+            }
+          }
+          if (changedGroups) {
+            customGroupsRef.current = nextGroups;
+            setCustomGroups(nextGroups);
+          }
+
           setSelectedIds((prev) => {
             const next = new Set(prev);
             next.add(orderedIds[0]);
@@ -540,13 +646,13 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     }
 
     const norms = new Set<string>();
-    for (const u of item.units) {
+    for (const u of unitsState) {
       if (!u.isPunctuation && selectedIds.has(u.id) && !consumed.has(u.id)) {
         norms.add(u.normalized.toLowerCase());
       }
     }
     return count + norms.size;
-  }, [item.units, selectedIds, customGroups]);
+  }, [unitsState, selectedIds, customGroups]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col items-center justify-between px-8 pb-5 pt-4 overflow-hidden">
@@ -680,7 +786,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             {/* Scrollable Semantic Units Flow — keeps LikrFG's open-canvas aesthetic while scrolling long text cleanly */}
             <div className="flex-1 min-h-0 overflow-y-auto pr-2 py-3">
               <div className="flex flex-wrap items-start justify-center gap-x-1.5 gap-y-4 leading-none">
-              {item.units.map((unit) => {
+              {unitsState.map((unit) => {
                 if (unit.isPunctuation) {
                   return (
                     <span
