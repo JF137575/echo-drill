@@ -2,11 +2,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { TTSProviderName, TTSSettings } from '../types';
+import { TTSSettings } from '../types';
 import { CnBingTTSAdapter } from './cnBingTts';
 import { EdgeNeuralTTSAdapter } from './edgeNeuralTts';
 import { KokoroTTSAdapter } from './kokoroTts';
 import { TTSProvider, TTSVoiceOption } from './types';
+import { TTS_PROVIDERS, type VoiceSelection } from './voiceSettings';
 
 export class TTSManager {
   private providers = new Map<string, TTSProvider>();
@@ -33,8 +34,12 @@ export class TTSManager {
     return this.providers.get(name) || this.providers.get('cn_bing_tts')!;
   }
 
-  listVoices(providerName: TTSProviderName = 'edge_neural'): TTSVoiceOption[] {
-    return this.getProvider(providerName === 'kokoro' ? 'kokoro' : 'cn_bing_tts').listVoices();
+  listVoices(): Array<TTSVoiceOption & VoiceSelection> {
+    return TTS_PROVIDERS.flatMap((provider) =>
+      this.getProvider(provider === 'kokoro' ? 'kokoro' : 'cn_bing_tts')
+        .listVoices()
+        .map((voice) => ({ ...voice, provider }))
+    );
   }
 
   private getCacheKey(provider: string, text: string, voice: string, rate: number): string {
@@ -45,14 +50,10 @@ export class TTSManager {
   async synthesizeBase64(
     text: string,
     settings: TTSSettings,
-    voiceOverride?: string
+    voice: VoiceSelection
   ): Promise<string> {
-    const isKokoro = settings.provider === 'kokoro';
-    const kokoroVoices = this.kokoro.listVoices();
-    const isKokoroVoice = (id?: string) => kokoroVoices.some((option) => option.id === id);
-    const activeVoice = isKokoro
-      ? [voiceOverride, settings.kokoro.voice].find(isKokoroVoice) ?? kokoroVoices[0].id
-      : (isKokoroVoice(voiceOverride) ? undefined : voiceOverride) || settings.voice || 'en-US-AriaNeural';
+    const isKokoro = voice.provider === 'kokoro';
+    const activeVoice = voice.id;
     const primary = this.getProvider(isKokoro ? 'kokoro' : 'cn_bing_tts');
     const key = this.getCacheKey(isKokoro ? 'kokoro-v1.0' : primary.name, text, activeVoice, settings.rate);
     const cacheFile = path.join(this.cacheDir, `${key}.${isKokoro ? 'wav' : 'mp3'}`);

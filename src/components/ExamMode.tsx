@@ -186,6 +186,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const playbackShortcut = formatPlaybackShortcut(keybindings.playPause);
   const rewindShortcut = formatKeyCode(keybindings.rewind);
+  const hasExamVoice = Boolean(getVoiceForSpeaker(ttsSettings));
 
   // AI Format Converter mini-tool state
   const [formatterOpen, setFormatterOpen] = useState(false);
@@ -204,6 +205,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const ttsSettingsRef = useRef(ttsSettings);
   const activeSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const previewSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
@@ -217,18 +219,21 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   sectionIdxRef.current = sectionIdx;
   lineIdxRef.current = lineIdx;
   isPausedRef.current = isPaused;
+  ttsSettingsRef.current = ttsSettings;
 
   const fetchAudioForLine = useCallback(
-    async (line: ExamLine): Promise<string> => {
-      const voice = getVoiceForSpeaker(ttsSettings, line.speaker);
-      const key = `${ttsSettings.provider}|${voice}|${ttsSettings.rate}|${line.spokenText}`;
+    async (line: ExamLine): Promise<string | undefined> => {
+      const settings = ttsSettingsRef.current;
+      const voice = getVoiceForSpeaker(settings, line.speaker);
+      if (!voice) return undefined;
+      const key = `${voice.provider}|${voice.id}|${settings.rate}|${line.spokenText}`;
       const cached = audioCacheRef.current.get(key);
       if (cached) return cached;
       const base64 = await window.echoAPI.tts.synthesize(line.spokenText, voice);
       audioCacheRef.current.set(key, base64);
       return base64;
     },
-    [ttsSettings]
+    []
   );
 
   const attachAnalyser = useCallback(
@@ -403,6 +408,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       try {
         const src = await fetchAudioForLine(line);
         if (runIdRef.current !== runId) return false;
+        if (!src) return true;
 
         return await new Promise<boolean>((resolve) => {
           const audio = new Audio(src);
@@ -449,6 +455,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       } catch {
         // Fallback Web Speech API if network TTS fails
         if (runIdRef.current !== runId) return false;
+        if (!getVoiceForSpeaker(ttsSettingsRef.current, line.speaker)) return true;
         return await new Promise<boolean>((resolve) => {
           if (!('speechSynthesis' in window)) return resolve(true);
           window.speechSynthesis.cancel();
@@ -484,6 +491,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       entryCue: 'double_intro' | 'section_chime' | 'none',
       startLineIdx = 0
     ) => {
+      if (!getVoiceForSpeaker(ttsSettingsRef.current)) return;
       abortPlayback();
       const runId = ++runIdRef.current;
       setIsPaused(false);
@@ -491,6 +499,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
       const thinkMs = Math.round((ttsSettings.examThinkPauseSec ?? 3.5) * 1000);
       const reactMs = Math.round((ttsSettings.examReactPauseSec ?? 1.2) * 1000);
+      const waitAfterChime = async (label: string) => {
+        const chimeMs = soundEngine.playSectionChime();
+        if (!(await pausableWait(chimeMs, runId))) return false;
+        return pausableWait(reactMs, runId, label);
+      };
 
       for (let sIdx = startSectionIdx; sIdx < targetSections.length; sIdx++) {
         if (runIdRef.current !== runId) return;
@@ -511,8 +524,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             if (!ok) return;
           } else {
             setPhase('section_chime_wait');
-            soundEngine.playSectionChime();
-            const ok = await pausableWait(reactMs, runId, '准备进入本段');
+            const ok = await waitAfterChime('准备进入本段');
             if (!ok) return;
           }
         }
@@ -547,9 +559,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           setLineIdx(0);
           lineIdxRef.current = 0;
           setPhase('section_chime_wait');
-          soundEngine.playSectionChime();
-
-          const reactOk = await pausableWait(reactMs, runId, '下一段即将开始');
+          const reactOk = await waitAfterChime('下一段即将开始');
           if (!reactOk) return;
         }
       }
@@ -693,6 +703,10 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       try {
         const src = await fetchAudioForLine(line);
         if (requestId !== previewRequestRef.current) return;
+        if (!src) {
+          stopPreviewAudio();
+          return;
+        }
         const audio = new Audio(src);
         previewAudioRef.current = audio;
         const source = attachAnalyser(audio);
@@ -1178,6 +1192,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           countdownLabel={countdownLabel}
           countdownProgress={countdownProgress}
           playbackShortcut={playbackShortcut}
+          hasExamVoice={hasExamVoice}
           rewindShortcut={rewindShortcut}
           analyserRef={analyserRef}
           audioRef={audioRef}
@@ -1239,6 +1254,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const progressPct = Math.round(((sectionIdx + (phase === 'finished' ? 1 : 0)) / sections.length) * 100);
 
   const statusText = (() => {
+    if (!hasExamVoice) return '请先在设置中启用音色';
     if (phase === 'ready') return '就绪 · 请手动开始（开始前会有两下提示音）';
     if (phase === 'finished') return '全部段落已播放完成';
     if (isPaused) return countdownLabel || '已暂停';

@@ -190,9 +190,10 @@ class SoundEngine {
   /** Clean, calm minimalist chime signaling a "$" section boundary or R-rewind */
   playSectionChime() {
     const ctx = this.getContext();
-    if (!ctx) return;
+    if (!ctx) return 0;
     const now = ctx.currentTime;
     const vol = this.settings.volume * 0.18;
+    const duration = 0.36;
 
     const osc = ctx.createOscillator();
     const overtone = ctx.createOscillator();
@@ -219,8 +220,9 @@ class SoundEngine {
 
     osc.start(now);
     overtone.start(now);
-    osc.stop(now + 0.36);
+    osc.stop(now + duration);
     overtone.stop(now + 0.2);
+    return duration * 1000;
   }
 }
 

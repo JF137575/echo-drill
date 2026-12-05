@@ -1,5 +1,6 @@
 import { LocalDatabase } from '../db';
 import { TTSManager } from '../tts/ttsManager';
+import { getVoiceForSpeaker, isVoiceEnabled, voiceKey, type VoiceSelection } from '../tts/voiceSettings';
 import { AppSettings, DrillItem, SemanticUnit, SynthesisSessionConfig, WeaknessItem } from '../types';
 import { alignUnitsToSentence, fallbackParseSentence, sanitizeOverMergedUnits } from './parser';
 import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
@@ -30,14 +31,16 @@ export class SynthesisEngine {
     this.clearQueue();
   }
 
-  private pickVoice(settings: AppSettings): string {
+  private pickVoice(settings: AppSettings): VoiceSelection | undefined {
     const { tts } = settings;
     if (this.sessionConfig.randomVoiceEnabled) {
-      const voices = this.tts.listVoices(tts.provider);
-      const pool = this.sessionConfig.voicePool.filter((id) => voices.some((voice) => voice.id === id));
+      const keys = new Set(this.sessionConfig.voicePool);
+      const pool = this.tts.listVoices().filter((voice) =>
+        isVoiceEnabled(tts, voice) && (keys.has(voiceKey(voice)) || keys.has(voice.id))
+      );
       if (pool.length > 0) return pool[Math.floor(Math.random() * pool.length)];
     }
-    return tts.provider === 'kokoro' ? tts.kokoro.voice : tts.voice || 'en-US-AriaNeural';
+    return getVoiceForSpeaker(tts);
   }
 
   clearQueue(): void {
@@ -168,7 +171,7 @@ export class SynthesisEngine {
     const chosenVoice = this.pickVoice(speechSettings);
     let audioBase64: string | undefined;
     try {
-      audioBase64 = await this.tts.synthesizeBase64(sentence, speechSettings.tts, chosenVoice);
+      if (chosenVoice) audioBase64 = await this.tts.synthesizeBase64(sentence, speechSettings.tts, chosenVoice);
     } catch (err) {
       console.warn('[Synthesis] TTS prefetch failed (will retry on demand):', err);
     }
@@ -179,8 +182,8 @@ export class SynthesisEngine {
       units,
       targetNormalizedList: [target.normalized],
       audioBase64,
-      ttsProvider: speechSettings.tts.provider,
-      voiceId: chosenVoice,
+      ttsProvider: chosenVoice?.provider,
+      voiceId: chosenVoice?.id,
       mode: 'synthesis',
     };
   }

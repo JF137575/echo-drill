@@ -10,6 +10,7 @@ import { listOllamaModels } from './llm/provider';
 import { SynthesisEngine } from './llm/synthesizer';
 import { SettingsStore } from './settings';
 import { TTSManager } from './tts/ttsManager';
+import { getVoiceForSpeaker, isVoiceEnabled, type VoiceSelection } from './tts/voiceSettings';
 import {
   AppSettings,
   MaterialGenerateRequest,
@@ -109,6 +110,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      zoomFactor: settingsStore.get().display.zoomPercent / 100,
     },
   });
 
@@ -123,7 +125,7 @@ async function createWindow() {
     mainWindow?.webContents.send('window-maximized-changed', false);
   });
 
-  // Intercept Windows native mouse side buttons (XButton1 / XButton2) so Chromium never navigates back/forward
+  // Route native mouse navigation commands to the focused app renderer.
   mainWindow.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward' || cmd === 'browser-forward') {
       e.preventDefault();
@@ -174,6 +176,9 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:get', () => settingsStore.get());
   ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
     const updated = settingsStore.update(patch);
+    if (patch.display) {
+      mainWindow?.webContents.setZoomFactor(updated.display.zoomPercent / 100);
+    }
     // Clear synthesis buffer if LLM, prompts, or TTS voice changed so fresh items use new settings
     if (patch.llm || patch.prompts || patch.tts) {
       synthesisEngine.clearQueue();
@@ -227,15 +232,21 @@ function registerIpcHandlers() {
   });
 
   // TTS
-  ipcMain.handle('tts:listVoices', () => ttsManager.listVoices(settingsStore.get().tts.provider));
-  ipcMain.handle('tts:kokoroStatus', () => ttsManager.kokoro.status(settingsStore.get().tts.provider === 'kokoro'));
+  ipcMain.handle('tts:listVoices', () => ttsManager.listVoices());
+  ipcMain.handle('tts:kokoroStatus', () => ttsManager.kokoro.status(settingsStore.get().tts.enabledProviders.includes('kokoro')));
   ipcMain.handle('tts:installKokoro', () => {
     const { tts } = settingsStore.get();
     return ttsManager.kokoro.install(tts.kokoroInstall, tts.proxyUrl);
   });
-  ipcMain.handle('tts:synthesize', async (_e, text: string, voiceOverride?: string) => {
-    const settings = settingsStore.get();
-    return ttsManager.synthesizeBase64(text, settings.tts, voiceOverride);
+  ipcMain.handle('tts:synthesize', (_e, text: string, voice?: VoiceSelection) => {
+    const { tts } = settingsStore.get();
+    const selected = voice ?? getVoiceForSpeaker(tts);
+    if (!selected || !isVoiceEnabled(tts, selected)) throw new Error('请先在语音设置中启用音色。');
+    return ttsManager.synthesizeBase64(text, tts, selected);
+  });
+  ipcMain.handle('tts:previewVoice', (_e, voice: VoiceSelection) => {
+    const { tts } = settingsStore.get();
+    return ttsManager.synthesizeBase64('Take a moment to listen carefully. Have a wonderful day!', tts, voice);
   });
 
   // Database: WeaknessBank & CorpusMemory

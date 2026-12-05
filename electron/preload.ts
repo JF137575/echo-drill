@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppSettings, MaterialGenerateRequest, PromptKey, SubmitResultPayload } from './types';
+import { AppSettings, MaterialGenerateRequest, PromptKey, SubmitResultPayload, VoiceSelection } from './types';
 
 const api = {
   window: {
@@ -36,8 +36,9 @@ const api = {
     listVoices: () => ipcRenderer.invoke('tts:listVoices'),
     kokoroStatus: () => ipcRenderer.invoke('tts:kokoroStatus'),
     installKokoro: () => ipcRenderer.invoke('tts:installKokoro'),
-    synthesize: (text: string, voiceOverride?: string) =>
-      ipcRenderer.invoke('tts:synthesize', text, voiceOverride),
+    synthesize: (text: string, voice?: VoiceSelection) =>
+      ipcRenderer.invoke('tts:synthesize', text, voice),
+    previewVoice: (voice: VoiceSelection) => ipcRenderer.invoke('tts:previewVoice', voice),
   },
   db: {
     listWeaknesses: () => ipcRenderer.invoke('db:listWeaknesses'),

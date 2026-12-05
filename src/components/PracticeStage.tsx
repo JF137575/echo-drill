@@ -3,7 +3,7 @@ import { Volume2, Pause, Play, Check, RotateCcw, SkipBack } from 'lucide-react';
 import { DrillItem, KeyBindings, SemanticUnit, TTSSettings } from '../types';
 import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
-import { getVoiceForSpeaker } from '../utils/tts';
+import { getVoiceForSpeaker, isVoiceEnabled } from '../utils/tts';
 
 interface PracticeStageProps {
   item: DrillItem;
@@ -70,9 +70,14 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const matchingTTS = (item.ttsProvider ?? 'edge_neural') === ttsSettings.provider;
+  const itemVoice = item.voiceId ? { provider: item.ttsProvider ?? 'edge_neural', id: item.voiceId } as const : undefined;
+  const selectedVoice = item.mode === 'synthesis' && itemVoice && isVoiceEnabled(ttsSettings, itemVoice)
+    ? itemVoice
+    : getVoiceForSpeaker(ttsSettings, item.speaker);
+  const voiceId = selectedVoice?.id;
+  const voiceProvider = selectedVoice?.provider;
+  const matchingTTS = itemVoice && itemVoice.provider === voiceProvider && itemVoice.id === voiceId;
   const prefetchedAudio = matchingTTS ? item.audioBase64 : undefined;
-  const voiceId = (matchingTTS && item.voiceId) || getVoiceForSpeaker(ttsSettings, item.speaker);
   const audioSrcCacheRef = useRef(prefetchedAudio);
   const audioRequestRef = useRef(0);
   const lastAutoPlayedItemIdRef = useRef<string | null>(null);
@@ -132,7 +137,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         window.speechSynthesis.cancel();
       }
     };
-  }, [item.id, prefetchedAudio, ttsSettings.provider, voiceId]);
+  }, [item.id, prefetchedAudio, voiceProvider, voiceId]);
 
   // Auto-pause audio when switching away to another tab
   useEffect(() => {
@@ -161,12 +166,16 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
 
   /** Always restart playback from 0:00 */
   const replayAudio = useCallback(async () => {
+    if (!voiceProvider || !voiceId) {
+      setAudioError('请先在设置中启用音色');
+      return;
+    }
     const requestId = ++audioRequestRef.current;
     try {
       setAudioError(null);
       let src = audioSrcCacheRef.current;
       if (!src) {
-        src = await window.echoAPI.tts.synthesize(item.text, voiceId);
+        src = await window.echoAPI.tts.synthesize(item.text, { provider: voiceProvider, id: voiceId });
         if (requestId !== audioRequestRef.current) return;
         audioSrcCacheRef.current = src;
       }
@@ -196,7 +205,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       setAudioError('神经语音暂不可用，已切换本地兜底发声');
       speakFallback(item.text);
     }
-  }, [item.text, voiceId, speakFallback]);
+  }, [item.text, voiceId, voiceProvider, speakFallback]);
 
   /** Toggle pause / resume; if ended or not yet loaded, plays from start */
   const togglePlayPause = useCallback(async () => {

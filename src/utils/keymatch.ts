@@ -1,6 +1,8 @@
 function formatSingleCode(code: string): string {
   const map: Record<string, string> = {
     Tab: 'Tab',
+    MouseBack: '后退侧键',
+    MouseForward: '前进侧键',
     Space: 'Space',
     Enter: 'Enter',
     NumpadEnter: 'NumEnter',

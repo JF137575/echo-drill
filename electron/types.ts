@@ -1,3 +1,6 @@
+import type { TTSProviderName, VoiceSettings } from './tts/voiceSettings';
+export type { TTSProviderName, VoiceSelection, VoiceRole } from './tts/voiceSettings';
+
 export type UnitType = 'word' | 'phrase';
 
 export interface SemanticUnit {
@@ -95,8 +98,6 @@ export interface MaterialGenerateResult {
   questions?: ExamQuestion[];
 }
 
-export type TTSProviderName = 'edge_neural' | 'kokoro';
-
 export interface KokoroInstallSettings {
   packageSource: 'pypi' | 'tuna';
   modelSource: 'github' | 'huggingface' | 'custom';
@@ -116,12 +117,7 @@ export type KokoroStatus =
   | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
   | { state: 'error'; message: string };
 
-export interface TTSSettings {
-  provider: TTSProviderName;
-  voice: string;        // Default voice (used when no speaker prefix, and by Reading/Synthesis modes)
-  voiceW: string;       // Exam mode W: voice (default en-US-JennyNeural)
-  voiceM: string;       // Exam mode M: voice (default en-US-GuyNeural)
-  kokoro: { voice: string; voiceW: string; voiceM: string };
+export interface TTSSettings extends VoiceSettings {
   kokoroInstall: KokoroInstallSettings;
   rate: number;         // -30 to +30 (%)
   proxyUrl: string;     // optional e.g. http://127.0.0.1:7897
@@ -135,6 +131,7 @@ export interface AppSettings {
   tts: TTSSettings;
   keybindings: KeyBindings;
   sound: SoundSettings;
+  display: { zoomPercent: number };
 }
 
 export interface SynthesisSessionConfig {
