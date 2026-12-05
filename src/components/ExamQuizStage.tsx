@@ -122,6 +122,8 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const sectionNodeRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const previousAudioViewRef = useRef({ sectionIdx, viewMode });
+  const isAudioActive = phase !== 'ready' && phase !== 'finished';
 
   // Reset local quiz state when a brand-new question set is loaded
   const questionSignature = useMemo(
@@ -154,10 +156,13 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
     return map;
   }, [sections.length, questions]);
 
-  // Auto-follow audio when sectionIdx changes during playback
+  // Keep the current question position through playback changes within a section.
   useEffect(() => {
-    if (!followAudio || submitted) return;
-    if (phase === 'ready') return;
+    const previous = previousAudioViewRef.current;
+    previousAudioViewRef.current = { sectionIdx, viewMode };
+    if (!followAudio || submitted || !isAudioActive) return;
+    if (previous.sectionIdx === sectionIdx && previous.viewMode === viewMode && viewedSectionIdx === sectionIdx) return;
+
     setViewedSectionIdx(sectionIdx);
     const secQuestions = questionsBySection.get(sectionIdx) || [];
     if (secQuestions.length > 0) {
@@ -168,7 +173,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
     } else if (viewMode === 'all') {
       sectionNodeRefs.current[sectionIdx]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-  }, [sectionIdx, followAudio, submitted, phase, viewMode, questionsBySection]);
+  }, [sectionIdx, followAudio, submitted, isAudioActive, viewMode, viewedSectionIdx, questionsBySection]);
 
   const currentSection = sections[sectionIdx] || sections[0];
   const currentLine = currentSection?.lines[lineIdx];
@@ -338,8 +343,6 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isInputBlocked, submitted, visibleQuestions, focusedQuestionId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const isAudioActive = phase !== 'ready' && phase !== 'finished';
 
   const orbStatusLine = (() => {
     if (!hasExamVoice) return '请先在设置中启用音色';
@@ -858,10 +861,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
             {viewMode === 'focus' && isAudioActive && viewedSectionIdx !== sectionIdx && (
               <button
                 type="button"
-                onClick={() => {
-                  setFollowAudio(true);
-                  setViewedSectionIdx(sectionIdx);
-                }}
+                onClick={() => handleJumpToSection(sectionIdx)}
                 className="mt-2 text-[11.5px] text-emerald-400/90 hover:text-emerald-300 transition-colors cursor-pointer"
               >
                 音频正播至 Text {sectionIdx + 1} · 回到当前段
