@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Volume2, Check, RotateCcw } from 'lucide-react';
+import { Volume2, Pause, Play, Check, RotateCcw, SkipBack } from 'lucide-react';
 import { DrillItem, KeyBindings, SemanticUnit, TTSSettings } from '../types';
 import { formatKeyCode, matchesKeyBinding } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
@@ -9,11 +9,14 @@ interface PracticeStageProps {
   item: DrillItem;
   ttsSettings: TTSSettings;
   keybindings: KeyBindings;
+  isActive: boolean;
   isModalOpen: boolean;
   onSubmit: (
     selectedKeys: string[],
     selectedMeta: Array<{ text: string; normalized: string; unit_type: 'word' | 'phrase' }>
   ) => void;
+  onPrevSentence?: () => void;
+  canGoPrev?: boolean;
   onExitReading?: () => void;
   exitLabel?: string;
   bufferHint?: string;
@@ -49,8 +52,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   item,
   ttsSettings,
   keybindings,
+  isActive,
   isModalOpen,
   onSubmit,
+  onPrevSentence,
+  canGoPrev,
   onExitReading,
   exitLabel,
   bufferHint,
@@ -69,6 +75,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   const voiceId = (matchingTTS && item.voiceId) || getVoiceForSpeaker(ttsSettings, item.speaker);
   const audioSrcCacheRef = useRef(prefetchedAudio);
   const audioRequestRef = useRef(0);
+  const lastAutoPlayedItemIdRef = useRef<string | null>(null);
   const dragModeRef = useRef<'none' | 'left-toggle' | 'right-group'>('none');
   const visitedSetRef = useRef<Set<string>>(new Set());
   const rightDragIdsRef = useRef<Set<string>>(new Set());
@@ -121,8 +128,24 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       audioRequestRef.current++;
       audioRef.current?.pause();
       audioRef.current = null;
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, [item.id, prefetchedAudio, ttsSettings.provider, voiceId]);
+
+  // Auto-pause audio when switching away to another tab
+  useEffect(() => {
+    if (!isActive) {
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsPlayingAudio(false);
+    }
+  }, [isActive]);
 
   // Fallback browser speechSynthesis if TTS fails
   const speakFallback = useCallback((text: string) => {
@@ -136,7 +159,8 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     window.speechSynthesis.speak(utter);
   }, []);
 
-  const playAudio = useCallback(async () => {
+  /** Always restart playback from 0:00 */
+  const replayAudio = useCallback(async () => {
     const requestId = ++audioRequestRef.current;
     try {
       setAudioError(null);
@@ -174,13 +198,37 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     }
   }, [item.text, voiceId, speakFallback]);
 
-  // Auto-play once when entering a new item in masked mode
+  /** Toggle pause / resume; if ended or not yet loaded, plays from start */
+  const togglePlayPause = useCallback(async () => {
+    const audio = audioRef.current;
+    if (audio && !audio.paused && !audio.ended) {
+      audio.pause();
+      setIsPlayingAudio(false);
+      return;
+    }
+    if (audio && audio.paused && !audio.ended && audio.currentTime > 0) {
+      setIsPlayingAudio(true);
+      try {
+        await audio.play();
+      } catch {
+        setIsPlayingAudio(false);
+      }
+      return;
+    }
+    await replayAudio();
+  }, [replayAudio]);
+
+  // Auto-play ONLY once when entering a brand-new item while active (NEVER replays on tab switch back!)
   useEffect(() => {
+    if (!isActive) return;
+    if (lastAutoPlayedItemIdRef.current === item.id) return;
+    lastAutoPlayedItemIdRef.current = item.id;
+
     const timer = setTimeout(() => {
-      void playAudio();
+      void replayAudio();
     }, 120);
     return () => clearTimeout(timer);
-  }, [item.id, playAudio]);
+  }, [item.id, isActive, replayAudio]);
 
   // Left-click / left-drag action on a unit:
   // - If unit belongs to a custom group -> deselect & dissolve the entire custom group immediately,
@@ -298,68 +346,68 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     setPhase('revealed');
   }, []);
 
-  // Global keyboard handler (strictly intercepts Tab, Space, Submit key)
+  // Unified keyboard handler: Space (play/pause), Enter (reveal/next), Ctrl+R (replay), R (prev sentence)
   useEffect(() => {
-    if (isModalOpen) return;
+    if (!isActive || isModalOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+      // Check combo-capable replay FIRST (e.g. Ctrl+R before plain R)
       if (matchesKeyBinding(e, keybindings.replay)) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) void playAudio();
+        if (!e.repeat) void replayAudio();
         return;
       }
 
-      if (phaseRef.current === 'masked' && matchesKeyBinding(e, keybindings.reveal)) {
+      if (matchesKeyBinding(e, keybindings.rewind)) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) handleReveal();
+        if (!e.repeat) {
+          if (onPrevSentence && canGoPrev) {
+            onPrevSentence();
+          } else {
+            void replayAudio();
+          }
+        }
         return;
       }
 
-      if (phaseRef.current === 'revealed' && matchesKeyBinding(e, keybindings.submit)) {
+      if (matchesKeyBinding(e, keybindings.playPause)) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) handleCommitSubmit();
+        if (!e.repeat) void togglePlayPause();
+        return;
+      }
+
+      if (matchesKeyBinding(e, keybindings.confirmNext)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          if (phaseRef.current === 'masked') {
+            handleReveal();
+          } else {
+            handleCommitSubmit();
+          }
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isModalOpen, keybindings, playAudio, handleReveal, handleCommitSubmit]);
-
-  // Optional native Electron mouse side-button handler
-  useEffect(() => {
-    if (isModalOpen || !keybindings.mouseSideSubmit) return;
-
-    const unsub = window.echoAPI.onNativeMouseSideButton((dir) => {
-      if (keybindings.mouseSideButton !== 'any' && keybindings.mouseSideButton !== dir) {
-        return;
-      }
-      if (phaseRef.current === 'revealed') {
-        handleCommitSubmit();
-      }
-    });
-
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 3 || e.button === 4) e.preventDefault();
-    };
-    const onMouseUp = (e: MouseEvent) => {
-      if (e.button === 3 || e.button === 4) e.preventDefault();
-    };
-
-    window.addEventListener('mousedown', onMouseDown, true);
-    window.addEventListener('mouseup', onMouseUp, true);
-
-    return () => {
-      unsub();
-      window.removeEventListener('mousedown', onMouseDown, true);
-      window.removeEventListener('mouseup', onMouseUp, true);
-    };
-  }, [isModalOpen, keybindings.mouseSideSubmit, keybindings.mouseSideButton, handleCommitSubmit]);
+  }, [
+    isActive,
+    isModalOpen,
+    keybindings,
+    replayAudio,
+    togglePlayPause,
+    handleReveal,
+    handleCommitSubmit,
+    onPrevSentence,
+    canGoPrev,
+  ]);
 
   // Finalize drag gesture on global pointerup
   useEffect(() => {
@@ -488,14 +536,10 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     return count + norms.size;
   }, [item.units, selectedIds, customGroups]);
 
-  const sideBtnLabel = !keybindings.mouseSideSubmit
-    ? formatKeyCode(keybindings.submit)
-    : `鼠标侧键 / ${formatKeyCode(keybindings.submit)}`;
-
   return (
-    <div className="flex-1 flex flex-col items-center justify-between px-8 pb-5 pt-4 overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col items-center justify-between px-8 pb-5 pt-4 overflow-hidden">
       {/* Subtle top context indicator */}
-      <div className="w-full max-w-4xl flex items-center justify-between text-[12px] text-zinc-500 h-7">
+      <div className="w-full max-w-4xl flex items-center justify-between text-[12px] text-zinc-500 h-7 shrink-0">
         <div className="flex items-center gap-2">
           {item.mode === 'synthesis' ? (
             <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-medium">
@@ -526,20 +570,32 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
           {audioError && <span className="text-amber-400/85 text-[11px]">{audioError}</span>}
         </div>
 
-        {onExitReading && (
-          <button
-            type="button"
-            onClick={onExitReading}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>{exitLabel || '重新导入'}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {canGoPrev && onPrevSentence && (
+            <button
+              type="button"
+              onClick={onPrevSentence}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <SkipBack className="w-3 h-3" />
+              <span>上一句 ({formatKeyCode(keybindings.rewind)})</span>
+            </button>
+          )}
+          {onExitReading && (
+            <button
+              type="button"
+              onClick={onExitReading}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{exitLabel || '重新导入'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Main Center Stage */}
-      <div className="flex-1 w-full max-w-4xl flex items-center justify-center my-4">
+      {/* Main Center Stage (min-h-0 allows long monologues to scroll cleanly!) */}
+      <div className="flex-1 min-h-0 w-full max-w-4xl flex items-center justify-center my-4 overflow-hidden">
         {phase === 'masked' ? (
           <div className="animate-mask-enter w-full max-w-xl min-h-[176px] rounded-xl bg-[#14161B] border border-white/[0.08] flex flex-col items-center justify-center gap-5 px-8 py-9">
             {/* Understated audio activity indicator */}
@@ -571,23 +627,34 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-3 text-[12.5px] text-zinc-400">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 text-[12.5px] text-zinc-400">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void playAudio();
-                }}
+                onClick={() => void togglePlayPause()}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-200 transition-colors cursor-pointer"
               >
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                {isPlayingAudio ? (
+                  <Pause className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>
+                  {isPlayingAudio ? '暂停' : '播放'} ({formatKeyCode(keybindings.playPause)})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void replayAudio()}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] text-zinc-300 transition-colors cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
                 <span>重播 ({formatKeyCode(keybindings.replay)})</span>
               </button>
               <span className="text-zinc-700">·</span>
               <span className="text-zinc-400">
                 按{' '}
                 <kbd className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-zinc-200 font-mono text-[11px]">
-                  {formatKeyCode(keybindings.reveal)}
+                  {formatKeyCode(keybindings.confirmNext)}
                 </kbd>{' '}
                 揭示原句
               </span>
@@ -596,10 +663,11 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         ) : (
           <div
             onContextMenu={(e) => e.preventDefault()}
-            className="animate-reveal w-full px-2 py-4"
+            className="animate-reveal w-full max-h-full flex flex-col px-2 py-2 overflow-hidden"
           >
-            {/* Semantic Units Flow — directly on the open canvas */}
-            <div className="flex flex-wrap items-start justify-center gap-x-1.5 gap-y-4 leading-none py-4">
+            {/* Scrollable Semantic Units Flow — keeps LikrFG's open-canvas aesthetic while scrolling long text cleanly */}
+            <div className="flex-1 min-h-0 overflow-y-auto pr-2 py-3">
+              <div className="flex flex-wrap items-start justify-center gap-x-1.5 gap-y-4 leading-none">
               {item.units.map((unit) => {
                 if (unit.isPunctuation) {
                   return (
@@ -701,25 +769,37 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   </div>
                 );
               })}
+              </div>
             </div>
 
-            {/* Revealed Action Footer */}
-            <div className="mt-10 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
+            {/* Pinned Revealed Action Footer */}
+            <div className="mt-5 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => void playAudio()}
+                  onClick={() => void togglePlayPause()}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
                 >
-                  <Volume2
-                    className={`w-3.5 h-3.5 ${
-                      isPlayingAudio ? 'text-emerald-400' : 'text-zinc-400'
-                    }`}
-                  />
+                  {isPlayingAudio ? (
+                    <Pause className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 text-zinc-400" />
+                  )}
+                  <span>
+                    {isPlayingAudio ? '暂停' : '播放'} ({formatKeyCode(keybindings.playPause)})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void replayAudio()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.08] text-[12px] text-zinc-300 transition-colors cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
                   <span>重播 ({formatKeyCode(keybindings.replay)})</span>
                 </button>
 
-                <span className="text-[12px] text-zinc-500">
+                <span className="text-[12px] text-zinc-500 ml-0.5">
                   {selectedCount > 0 ? (
                     <span className="text-emerald-400 tabular-nums">
                       已标记 {selectedCount} 项
@@ -733,12 +813,12 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               <button
                 type="button"
                 onClick={handleCommitSubmit}
-                className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
+                className="flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer shrink-0"
               >
                 <Check className="w-3.5 h-3.5 stroke-[2.25]" />
                 <span>下一题</span>
                 <kbd className="ml-0.5 px-1.5 py-0.5 rounded bg-black/15 text-[10px] font-mono text-[#07130E]/80">
-                  {sideBtnLabel}
+                  {formatKeyCode(keybindings.confirmNext)}
                 </kbd>
               </button>
             </div>
@@ -747,18 +827,24 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       </div>
 
       {/* Bottom Restrained Flow Hint Bar */}
-      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500">
+      <footer className="w-full max-w-4xl flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-zinc-500 shrink-0">
+        <span>
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.playPause)}</kbd> 播放/暂停
+        </span>
+        <span className="text-zinc-700">·</span>
+        <span>
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.confirmNext)}</kbd> 揭示/下一题
+        </span>
+        <span className="text-zinc-700">·</span>
+        <span>
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.rewind)}</kbd> 上一句
+        </span>
+        <span className="text-zinc-700">·</span>
         <span>
           <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 重播
         </span>
         <span className="text-zinc-700">·</span>
-        <span>左键点/划反选</span>
-        <span className="text-zinc-700">·</span>
         <span>右键拖合词组</span>
-        <span className="text-zinc-700">·</span>
-        <span>
-          <kbd className="font-mono text-zinc-400">{sideBtnLabel}</kbd> 揭示 / 下一题
-        </span>
       </footer>
     </div>
   );

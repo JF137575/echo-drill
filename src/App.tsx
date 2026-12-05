@@ -7,7 +7,8 @@ import { ReadingIntake } from './components/ReadingIntake';
 import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, CorpusSentence, DrillItem, PromptKey, WeaknessItem } from './types';
+import { AppSettings, DrillItem, PromptKey, WeaknessItem } from './types';
+import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
 
@@ -27,7 +28,6 @@ export function App() {
   const [mode, setMode] = useState<AppMode>('reading');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [weaknesses, setWeaknesses] = useState<WeaknessItem[]>([]);
-  const [corpus, setCorpus] = useState<CorpusSentence[]>([]);
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
 
   const [bankOpen, setBankOpen] = useState(false);
@@ -39,7 +39,8 @@ export function App() {
     setSettingsOpen(true);
   };
 
-  // Reading Mode state
+  // Reading Mode state (rawText preserved on soft-reset)
+  const [readingRawText, setReadingRawText] = useState('');
   const [readingQueue, setReadingQueue] = useState<DrillItem[]>([]);
   const [readingIndex, setReadingIndex] = useState<number>(0);
   const [readingTotal, setReadingTotal] = useState<number>(0);
@@ -49,6 +50,9 @@ export function App() {
   const readingSessionIdRef = useRef(0);
   const ttsSettingsRef = useRef(settings?.tts);
   ttsSettingsRef.current = settings?.tts;
+
+  // Exam Mode soft-reset signal (triggered by double-clicking top Exam tab)
+  const [examResetSignal, setExamResetSignal] = useState(0);
 
   // Synthesis Mode state (manual start screen -> active session -> optional finished screen)
   const [synthesisActive, setSynthesisActive] = useState(false);
@@ -64,12 +68,8 @@ export function App() {
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
 
   const refreshData = useCallback(async () => {
-    const [w, c] = await Promise.all([
-      window.echoAPI.db.listWeaknesses(),
-      window.echoAPI.db.listCorpus(100),
-    ]);
+    const w = await window.echoAPI.db.listWeaknesses();
     setWeaknesses(w);
-    setCorpus(c);
   }, []);
 
   useEffect(() => {
@@ -269,6 +269,38 @@ export function App() {
     setReadingFinished(false);
   };
 
+  const handleModeDoubleClick = (targetMode: AppMode) => {
+    setMode(targetMode);
+    if (targetMode === 'reading') {
+      handleExitReading();
+    } else if (targetMode === 'exam') {
+      setExamResetSignal((n) => n + 1);
+    } else if (targetMode === 'synthesis') {
+      handleExitSynthesis();
+    }
+  };
+
+  const handleReturnLastReading = useCallback(() => {
+    if (readingQueue.length === 0) return;
+    setReadingFinished(false);
+    setReadingIndex(readingQueue.length - 1);
+  }, [readingQueue.length]);
+
+  // Allow pressing rewind key (default R) on Reading Mode finished screen to return to the last sentence
+  useEffect(() => {
+    if (!settings || mode !== 'reading' || !readingFinished || bankOpen || settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (matchesKeyBinding(e, settings.keybindings.rewind)) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleReturnLastReading();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [settings, mode, readingFinished, bankOpen, settingsOpen, handleReturnLastReading]);
+
   if (!settings) {
     return (
       <div className="h-full w-full flex items-center justify-center bg-[#0D0E11] text-zinc-500">
@@ -299,6 +331,7 @@ export function App() {
       <TopBar
         mode={mode}
         onModeChange={handleModeChange}
+        onModeDoubleClick={handleModeDoubleClick}
         onOpenBank={() => setBankOpen(true)}
         onOpenSettings={() => openSettingsAt('llm')}
         weaknessCount={weaknesses.length}
@@ -306,9 +339,9 @@ export function App() {
         ollamaOnline={settings.llm.provider === 'ollama' ? ollamaOnline : null}
       />
 
-      {/* Main Content */}
-      {mode === 'reading' ? (
-        readingFinished ? (
+      {/* Main Content: Keep-Alive containers so switching tabs NEVER loses Exam/Reading/Synthesis state */}
+      <div className={mode === 'reading' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+        {readingFinished ? (
           <div className="flex-1 flex items-center justify-center px-6">
             <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
               <div className="flex items-center gap-2 text-emerald-400 text-[12px] font-medium">
@@ -319,15 +352,26 @@ export function App() {
                 已完成 {readingTotal} 句精听
               </h2>
               <p className="text-[13px] text-zinc-400 mt-1.5 leading-relaxed">
-                句子已归档至语料库，标记的生词与词组已加入强化库。
+                标记的生词与词组已加入强化库。按{' '}
+                <kbd className="px-1.5 py-0.5 rounded bg-white/[0.07] font-mono text-[11px] text-zinc-200">
+                  {formatKeyCode(settings.keybindings.rewind)}
+                </kbd>{' '}
+                可回到最后一句。
               </p>
-              <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
+              <div className="mt-5 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleReturnLastReading}
+                  className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
+                >
+                  回到最后一句 ({formatKeyCode(settings.keybindings.rewind)})
+                </button>
                 <button
                   type="button"
                   onClick={handleExitReading}
-                  className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
+                  className="px-3 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                 >
-                  导入新句子
+                  返回导入页
                 </button>
                 <button
                   type="button"
@@ -345,6 +389,8 @@ export function App() {
           </div>
         ) : readingTotal === 0 || readingLoading ? (
           <ReadingIntake
+            rawText={readingRawText}
+            onRawTextChange={setReadingRawText}
             onStart={handleStartReading}
             isLoading={readingLoading}
             loadingText={readingLoadingText}
@@ -356,8 +402,11 @@ export function App() {
             item={currentReadingItem}
             ttsSettings={settings.tts}
             keybindings={settings.keybindings}
+            isActive={mode === 'reading'}
             isModalOpen={bankOpen || settingsOpen}
             onSubmit={handleReadingSubmit}
+            onPrevSentence={() => setReadingIndex((i) => Math.max(0, i - 1))}
+            canGoPrev={readingIndex > 0}
             onExitReading={handleExitReading}
             exitLabel="重新导入"
             bufferHint={
@@ -371,106 +420,111 @@ export function App() {
             <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
             <span>正在解析下一句…</span>
           </div>
-        )
-      ) : mode === 'exam' ? (
+        )}
+      </div>
+
+      <div className={mode === 'exam' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
         <ExamMode
           ttsSettings={settings.tts}
+          keybindings={settings.keybindings}
+          isActive={mode === 'exam'}
           isModalOpen={bankOpen || settingsOpen}
           weaknessCount={weaknesses.length}
+          resetSignal={examResetSignal}
           onOpenPromptSettings={() => openSettingsAt('prompts')}
         />
-      ) : !synthesisActive ? (
-        <SynthesisStart
-          weaknessCount={weaknesses.length}
-          provider={settings.tts.provider}
-          defaultVoice={getVoiceForSpeaker(settings.tts)}
-          initialOptions={synthesisOptions}
-          onStart={(opts) => void handleStartSynthesis(opts)}
-          onGoReading={() => setMode('reading')}
-        />
-      ) : synthesisFinished ? (
-        <div className="flex-1 flex items-center justify-center px-6">
-          <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
-            <div className="flex items-center gap-2 text-emerald-400 text-[12px] font-medium">
-              <Check className="w-4 h-4" />
-              <span>本轮完成</span>
-            </div>
-            <h2 className="text-[17px] font-semibold text-zinc-100 mt-2">
-              已完成 {synthesisCompleted} 道造句强化
-            </h2>
-            <p className="text-[13px] text-zinc-400 mt-1.5 leading-relaxed">
-              错词库正确率与连胜记录已更新。
-            </p>
-            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={handleExitSynthesis}
-                className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
-              >
-                返回配置
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleStartSynthesis(synthesisOptions)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
-              >
-                <span>再来一轮</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : synthesisLoading && !synthesisItem ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-zinc-400 text-[13px]">
-          <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
-          <span>正在生成强化例句…</span>
-        </div>
-      ) : synthesisError ? (
-        <div className="flex-1 flex items-center justify-center px-6">
-          <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
-            <p className="text-[13.5px] text-zinc-300 leading-relaxed">{synthesisError}</p>
-            <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={handleExitSynthesis}
-                className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-300 transition-colors cursor-pointer"
-              >
-                返回配置
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadNextSynthesis()}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
-              >
-                重试
-              </button>
+      </div>
+
+      <div className={mode === 'synthesis' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+        {!synthesisActive ? (
+          <SynthesisStart
+            weaknessCount={weaknesses.length}
+            provider={settings.tts.provider}
+            defaultVoice={getVoiceForSpeaker(settings.tts)}
+            initialOptions={synthesisOptions}
+            onStart={(opts) => void handleStartSynthesis(opts)}
+            onGoReading={() => setMode('reading')}
+          />
+        ) : synthesisFinished ? (
+          <div className="flex-1 flex items-center justify-center px-6">
+            <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+              <div className="flex items-center gap-2 text-emerald-400 text-[12px] font-medium">
+                <Check className="w-4 h-4" />
+                <span>本轮完成</span>
+              </div>
+              <h2 className="text-[17px] font-semibold text-zinc-100 mt-2">
+                已完成 {synthesisCompleted} 道造句强化
+              </h2>
+              <p className="text-[13px] text-zinc-400 mt-1.5 leading-relaxed">
+                错词库正确率与连胜记录已更新。
+              </p>
+              <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExitSynthesis}
+                  className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
+                >
+                  返回配置
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStartSynthesis(synthesisOptions)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
+                >
+                  <span>再来一轮</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      ) : synthesisItem ? (
-        <PracticeStage
-          item={synthesisItem}
-          ttsSettings={settings.tts}
-          keybindings={settings.keybindings}
-          isModalOpen={bankOpen || settingsOpen}
-          onSubmit={handleSynthesisSubmit}
-          onExitReading={handleExitSynthesis}
-          exitLabel="返回配置"
-        />
-      ) : null}
+        ) : synthesisLoading && !synthesisItem ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-2.5 text-zinc-400 text-[13px]">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+            <span>正在生成强化例句…</span>
+          </div>
+        ) : synthesisError ? (
+          <div className="flex-1 flex items-center justify-center px-6">
+            <div className="w-full max-w-md rounded-xl bg-[#14161B] border border-white/[0.08] p-6">
+              <p className="text-[13.5px] text-zinc-300 leading-relaxed">{synthesisError}</p>
+              <div className="mt-5 pt-4 border-t border-white/[0.06] flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleExitSynthesis}
+                  className="px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-300 transition-colors cursor-pointer"
+                >
+                  返回配置
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadNextSynthesis()}
+                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#07130E] font-medium text-[12.5px] transition-colors cursor-pointer"
+                >
+                  重试
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : synthesisItem ? (
+          <PracticeStage
+            item={synthesisItem}
+            ttsSettings={settings.tts}
+            keybindings={settings.keybindings}
+            isActive={mode === 'synthesis'}
+            isModalOpen={bankOpen || settingsOpen}
+            onSubmit={handleSynthesisSubmit}
+            onExitReading={handleExitSynthesis}
+            exitLabel="返回配置"
+          />
+        ) : null}
+      </div>
 
       {/* Drawers & Modals */}
       <BankDrawer
         open={bankOpen}
         onClose={() => setBankOpen(false)}
         weaknesses={weaknesses}
-        corpus={corpus}
         onDeleteWeakness={async (norm) => {
           await window.echoAPI.db.deleteWeakness(norm);
-          void refreshData();
-        }}
-        onDeleteCorpus={async (id) => {
-          await window.echoAPI.db.deleteCorpus(id);
           void refreshData();
         }}
       />

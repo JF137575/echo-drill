@@ -3,6 +3,8 @@ import { ArrowRight, FilePlus2 } from 'lucide-react';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
 
 interface ReadingIntakeProps {
+  rawText: string;
+  onRawTextChange: (val: string) => void;
   onStart: (sentences: string[]) => void;
   isLoading: boolean;
   loadingText?: string;
@@ -18,13 +20,15 @@ const SAMPLE_SENTENCES = [
 ].join('\n');
 
 export const ReadingIntake: React.FC<ReadingIntakeProps> = ({
+  rawText,
+  onRawTextChange,
   onStart,
   isLoading,
   loadingText,
   weaknessCount,
   onOpenPromptSettings,
 }) => {
-  const [rawText, setRawText] = useState('');
+  const setRawText = onRawTextChange;
   const [generatorOpen, setGeneratorOpen] = useState(false);
 
   const lines = rawText

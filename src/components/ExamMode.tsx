@@ -17,7 +17,8 @@ import {
   ListChecks,
   Subtitles,
 } from 'lucide-react';
-import { ExamQuestion, TTSSettings } from '../types';
+import { ExamQuestion, KeyBindings, TTSSettings } from '../types';
+import { formatKeyCode, matchesKeyBinding } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker } from '../utils/tts';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
@@ -50,8 +51,11 @@ export type ExamPhase =
 
 interface ExamModeProps {
   ttsSettings: TTSSettings;
+  keybindings: KeyBindings;
+  isActive: boolean;
   isModalOpen: boolean;
   weaknessCount: number;
+  resetSignal?: number;
   onOpenPromptSettings: () => void;
 }
 
@@ -153,8 +157,11 @@ export function parseExamScript(raw: string): ExamSection[] {
 
 export const ExamMode: React.FC<ExamModeProps> = ({
   ttsSettings,
+  keybindings,
+  isActive,
   isModalOpen,
   weaknessCount,
+  resetSignal = 0,
   onOpenPromptSettings,
 }) => {
   const [rawText, setRawText] = useState('');
@@ -688,10 +695,38 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
   const isAnyModalOpen = isModalOpen || generatorOpen || formatterOpen;
 
-  // Global R (section rewind) & Ctrl+R (instant single-line replay) shortcuts
+  // Soft-reset back to intake screen (preserving rawText & questions!) when double-clicking top Exam tab
   useEffect(() => {
-    const shouldRegister = Boolean(sections && !isAnyModalOpen);
-    void window.echoAPI.exam.setGlobalRewind(shouldRegister);
+    if (resetSignal === 0) return;
+    abortPlayback();
+    setSections(null);
+    setPhase('ready');
+    setIsPaused(false);
+  }, [resetSignal, abortPlayback]);
+
+  // Auto-pause (without losing script, sections, or quiz answers) when switching away to another tab
+  useEffect(() => {
+    if (!isActive) {
+      stopPreviewAudio();
+      if (phaseRef.current !== 'ready' && phaseRef.current !== 'finished' && !isPausedRef.current) {
+        isPausedRef.current = true;
+        setIsPaused(true);
+        if (audioRef.current && !audioRef.current.paused) {
+          audioRef.current.pause();
+          setIsSpeakingAudio(false);
+        }
+      }
+    }
+  }, [isActive, stopPreviewAudio]);
+
+  // Global rewind & instant single-line replay shortcuts (synced with Settings KeyBindings)
+  useEffect(() => {
+    const shouldRegister = Boolean(isActive && sections && !isAnyModalOpen);
+    void window.echoAPI.exam.setGlobalRewind(
+      shouldRegister,
+      keybindings.rewind,
+      keybindings.replay
+    );
     if (!shouldRegister) return;
 
     const unsubRewind = window.echoAPI.onGlobalExamRewind(() => {
@@ -706,25 +741,34 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       unsubReplayLine();
       void window.echoAPI.exam.setGlobalRewind(false);
     };
-  }, [sections, isAnyModalOpen, handleRewindR, handleReplayLineCtrlR]);
+  }, [
+    isActive,
+    sections,
+    isAnyModalOpen,
+    keybindings.rewind,
+    keybindings.replay,
+    handleRewindR,
+    handleReplayLineCtrlR,
+  ]);
 
-  // Local keyboard shortcuts in Exam Mode: Space (start / pause / resume), K (skip section), Ctrl+K (skip single line)
+  // Local keyboard shortcuts in Exam Mode: playPause, skip (section), Ctrl+skip (single line)
   useEffect(() => {
-    if (isAnyModalOpen || !sections) return;
+    if (!isActive || isAnyModalOpen || !sections) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.repeat) return;
 
-      if (e.code === 'Space' || e.key === ' ') {
+      if (matchesKeyBinding(e, keybindings.playPause)) {
         e.preventDefault();
         e.stopPropagation();
         handleTogglePlayPause();
         return;
       }
 
-      if (e.code === 'KeyK' || e.key.toLowerCase() === 'k') {
+      const skipMain = keybindings.skip.split('+').pop() || 'KeyK';
+      if (e.code === skipMain) {
         e.preventDefault();
         e.stopPropagation();
         if (e.ctrlKey || e.metaKey) {
@@ -737,7 +781,16 @@ export const ExamMode: React.FC<ExamModeProps> = ({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isAnyModalOpen, sections, handleTogglePlayPause, handleSkipSectionK, handleSkipLineCtrlK]);
+  }, [
+    isActive,
+    isAnyModalOpen,
+    sections,
+    keybindings.playPause,
+    keybindings.skip,
+    handleTogglePlayPause,
+    handleSkipSectionK,
+    handleSkipLineCtrlK,
+  ]);
 
   const previewParsed = useMemo(() => parseExamScript(rawText), [rawText]);
 
@@ -1124,7 +1177,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           analyserRef={analyserRef}
           audioRef={audioRef}
           showTranscript={showTranscript}
-          isInputBlocked={isAnyModalOpen}
+          isInputBlocked={!isActive || isAnyModalOpen}
           previewLineId={previewLineId}
           onToggleTranscript={() => setShowTranscript((v) => !v)}
           onTogglePlayPause={handleTogglePlayPause}
@@ -1305,16 +1358,16 @@ export const ExamMode: React.FC<ExamModeProps> = ({
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                 >
                   <SkipBack className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>回退段首 (R)</span>
+                  <span>回退段首 ({formatKeyCode(keybindings.rewind)})</span>
                 </button>
                 {phase !== 'finished' && (
                   <button
                     type="button"
                     onClick={handleSkipSectionK}
-                    title="按 K 跳过当前段，直接进入下一段"
+                    title="跳过当前段，直接进入下一段"
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[12.5px] text-zinc-200 transition-colors cursor-pointer"
                   >
-                    <span>跳过本段 (K)</span>
+                    <span>跳过本段 ({formatKeyCode(keybindings.skip)})</span>
                     <SkipForward className="w-3.5 h-3.5 text-zinc-400" />
                   </button>
                 )}
@@ -1377,25 +1430,25 @@ export const ExamMode: React.FC<ExamModeProps> = ({
       </div>
 
       {/* Bottom Hint Bar */}
-      <footer className="w-full max-w-4xl flex items-center justify-center gap-4 text-[11px] text-zinc-500">
+      <footer className="w-full max-w-4xl flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
         <span>
-          <kbd className="font-mono text-zinc-400">Space</kbd> 播放 / 暂停
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.playPause)}</kbd> 播放 / 暂停
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">R</kbd> 回退段首
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.rewind)}</kbd> 全局回退段首
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">Ctrl+R</kbd> 重播单句
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.replay)}</kbd> 全局重播单句
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">K</kbd> 跳过本段
+          <kbd className="font-mono text-zinc-400">{formatKeyCode(keybindings.skip)}</kbd> 跳过本段
         </span>
         <span className="text-zinc-700">·</span>
         <span>
-          <kbd className="font-mono text-zinc-400">Ctrl+K</kbd> 跳过单句
+          <kbd className="font-mono text-zinc-400">Ctrl+{formatKeyCode(keybindings.skip)}</kbd> 跳过单句
         </span>
       </footer>
       {generatorModal}

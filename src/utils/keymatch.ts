@@ -1,5 +1,4 @@
-export function formatKeyCode(code: string): string {
-  if (!code) return '未设置';
+function formatSingleCode(code: string): string {
   const map: Record<string, string> = {
     Tab: 'Tab',
     Space: 'Space',
@@ -26,16 +25,59 @@ export function formatKeyCode(code: string): string {
   return code;
 }
 
-export function matchesKeyBinding(e: KeyboardEvent, targetCode: string): boolean {
-  if (!targetCode) return false;
-  if (targetCode === 'Enter') {
+export function formatKeyCode(binding: string): string {
+  if (!binding) return '未设置';
+  return binding
+    .split('+')
+    .map((part) => {
+      if (part === 'Ctrl' || part === 'Alt' || part === 'Shift') return part;
+      return formatSingleCode(part);
+    })
+    .join('+');
+}
+
+export function recordKeyBindingFromEvent(e: KeyboardEvent): string | null {
+  const modifierOnly = [
+    'ControlLeft',
+    'ControlRight',
+    'ShiftLeft',
+    'ShiftRight',
+    'AltLeft',
+    'AltRight',
+    'MetaLeft',
+    'MetaRight',
+  ];
+  if (modifierOnly.includes(e.code)) return null;
+
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  parts.push(e.code === 'NumpadEnter' ? 'Enter' : e.code);
+  return parts.join('+');
+}
+
+export function matchesKeyBinding(e: KeyboardEvent, targetBinding: string): boolean {
+  if (!targetBinding) return false;
+  const parts = targetBinding.split('+');
+  const mainCode = parts[parts.length - 1];
+  const needCtrl = parts.includes('Ctrl');
+  const needAlt = parts.includes('Alt');
+  const needShift = parts.includes('Shift');
+
+  const hasCtrl = e.ctrlKey || e.metaKey;
+  if (hasCtrl !== needCtrl || e.altKey !== needAlt || e.shiftKey !== needShift) {
+    return false;
+  }
+
+  if (mainCode === 'Enter') {
     return e.code === 'Enter' || e.code === 'NumpadEnter' || e.key === 'Enter';
   }
-  if (targetCode === 'Space') {
+  if (mainCode === 'Space') {
     return e.code === 'Space' || e.key === ' ';
   }
-  if (targetCode === 'Tab') {
+  if (mainCode === 'Tab') {
     return e.code === 'Tab' || e.key === 'Tab';
   }
-  return e.code === targetCode;
+  return e.code === mainCode;
 }
