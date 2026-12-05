@@ -16,14 +16,24 @@ const VOICES: TTSVoiceOption[] = [
 
 const CUDA_HOME = process.env.CUDA_PATH || process.env.CUDA_HOME || '/usr/local/cuda';
 
-function runtimeEnvironment(): NodeJS.ProcessEnv {
-  if (process.platform !== 'linux') return process.env;
-  const libraryPaths = ['lib64', 'lib'].map((name) => path.join(CUDA_HOME, name)).filter(fs.existsSync);
-  if (libraryPaths.length === 0) return process.env;
-  return {
-    ...process.env,
-    LD_LIBRARY_PATH: [process.env.LD_LIBRARY_PATH, ...libraryPaths].filter(Boolean).join(path.delimiter),
-  };
+function runtimeEnvironment(proxyUrl?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (proxyUrl && proxyUrl.trim()) {
+    env.HTTP_PROXY = env.HTTP_PROXY || proxyUrl.trim();
+    env.HTTPS_PROXY = env.HTTPS_PROXY || proxyUrl.trim();
+  }
+  if (process.platform === 'linux') {
+    const libraryPaths = ['lib64', 'lib'].map((name) => path.join(CUDA_HOME, name)).filter(fs.existsSync);
+    if (libraryPaths.length > 0) {
+      env.LD_LIBRARY_PATH = [env.LD_LIBRARY_PATH, ...libraryPaths].filter(Boolean).join(path.delimiter);
+    }
+  } else if (process.platform === 'win32') {
+    const winCudaBins = [path.join(CUDA_HOME, 'bin'), path.join(CUDA_HOME, 'bin', 'x64')].filter(fs.existsSync);
+    if (winCudaBins.length > 0) {
+      env.PATH = [...winCudaBins, env.PATH].filter(Boolean).join(path.delimiter);
+    }
+  }
+  return env;
 }
 
 interface WorkerResponse {
@@ -253,8 +263,12 @@ export class KokoroTTSAdapter implements TTSProvider {
 
   private async gpuRuntime(): Promise<string | undefined> {
     if (process.arch !== 'x64' || !['win32', 'linux'].includes(process.platform)) return;
-    const nvcc = path.join(CUDA_HOME, 'bin', process.platform === 'win32' ? 'nvcc.exe' : 'nvcc');
-    for (const command of [nvcc, 'nvcc']) {
+    const nvccCandidates = [
+      path.join(CUDA_HOME, 'bin', process.platform === 'win32' ? 'nvcc.exe' : 'nvcc'),
+      path.join(CUDA_HOME, 'bin', 'x64', 'nvcc.exe'),
+      'nvcc',
+    ];
+    for (const command of nvccCandidates) {
       const version = await this.run(command, ['--version'], 3_000).catch(() => '');
       if (/release 13\./.test(version)) return 'onnxruntime-gpu==1.32.0';
       if (/release 12\./.test(version)) return 'onnxruntime-gpu==1.23.2';
@@ -280,7 +294,21 @@ export class KokoroTTSAdapter implements TTSProvider {
 
     await this.runStreaming(
       this.python,
-      ['-I', '-u', '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:', '--progress-bar=off', ...packages],
+      [
+        '-I',
+        '-u',
+        '-m',
+        'pip',
+        'install',
+        '--disable-pip-version-check',
+        '--only-binary=:all:',
+        '--timeout',
+        '120',
+        '--retries',
+        '5',
+        '--progress-bar=off',
+        ...packages,
+      ],
       900_000,
       (line) => {
         const trimmed = line.trim();
@@ -326,9 +354,15 @@ export class KokoroTTSAdapter implements TTSProvider {
 
       this.setInstallProgress(13, '安装推理依赖', '正在检测 GPU / CUDA 环境…');
       const gpuRuntime = await this.gpuRuntime();
+      const gpuCudnn = gpuRuntime?.includes('1.32.0')
+        ? 'nvidia-cudnn-cu13'
+        : gpuRuntime
+        ? 'nvidia-cudnn-cu12'
+        : undefined;
       const cpuRuntime = 'onnxruntime==1.23.2';
       const dependencies = ['numpy>=2.0.2', 'espeakng-loader>=0.2.4', 'phonemizer>=3.4.0'];
-      await this.pipInstall([gpuRuntime ?? cpuRuntime, ...dependencies], 14, 44, '安装推理依赖').catch(async (error) => {
+      const gpuPackages = gpuRuntime ? [gpuRuntime, ...(gpuCudnn ? [gpuCudnn] : [])] : [cpuRuntime];
+      await this.pipInstall([...gpuPackages, ...dependencies], 14, 44, '安装推理依赖').catch(async (error) => {
         if (!gpuRuntime) throw error;
         console.warn('[Kokoro] GPU runtime installation failed:', error);
         this.setInstallProgress(20, '安装推理依赖', 'GPU 依赖不可用，改用 CPU 版本…', true);

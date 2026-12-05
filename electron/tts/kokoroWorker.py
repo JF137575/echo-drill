@@ -8,7 +8,7 @@ import sys
 import time
 import urllib.request
 import wave
-from contextlib import nullcontext, redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 
 
@@ -69,12 +69,29 @@ def download_assets(directory):
 
 
 def cuda_dll_directory():
+    stack = ExitStack()
+    if sys.platform != "win32":
+        return stack
+
+    candidates = []
     cuda_home = os.getenv("CUDA_PATH") or os.getenv("CUDA_HOME")
-    if sys.platform == "win32" and cuda_home:
-        bin_dir = Path(cuda_home) / "bin"
-        if bin_dir.is_dir():
-            return os.add_dll_directory(str(bin_dir))
-    return nullcontext()
+    if cuda_home:
+        candidates.extend([Path(cuda_home) / "bin" / "x64", Path(cuda_home) / "bin"])
+
+    # Also include any pip-installed NVIDIA CUDA / cuDNN runtime bins inside the venv
+    site_nvidia = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    if site_nvidia.is_dir():
+        for bin_dir in site_nvidia.glob("*/bin"):
+            candidates.append(bin_dir)
+
+    seen = set()
+    for d in candidates:
+        resolved = str(d)
+        if d.is_dir() and resolved not in seen:
+            seen.add(resolved)
+            stack.enter_context(os.add_dll_directory(resolved))
+            os.environ["PATH"] = resolved + os.pathsep + os.environ.get("PATH", "")
+    return stack
 
 
 def cuda_version():
