@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Infinity as InfinityIcon, Hash, Check } from 'lucide-react';
-import { TTSSettings, TTSVoiceOption } from '../types';
+import { SynthesisDifficulty, SynthesisSessionConfig, TTSSettings, TTSVoiceOption } from '../types';
 import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
 
-export interface SynthesisLaunchOptions {
-  randomVoiceEnabled: boolean;
-  voicePool: string[];
+export interface SynthesisLaunchOptions extends SynthesisSessionConfig {
+  difficulty: SynthesisDifficulty;
   /** null = infinite loop; positive integer = fixed number of drills */
   targetCount: number | null;
 }
@@ -19,6 +18,13 @@ interface SynthesisStartProps {
 }
 
 const PRESET_COUNTS = [5, 10, 15, 20];
+const DIFFICULTIES: Record<SynthesisDifficulty, { label: string; description: string }> = {
+  adaptive: { label: '自适应', description: '参考近期练习记录调整句长。' },
+  a1_a2: { label: 'A1–A2', description: '约 8–12 词，常用词汇和简单句。' },
+  b1: { label: 'B1', description: '约 10–16 词，日常口语和简单从句。' },
+  b1_b2: { label: 'B1–B2', description: '约 12–18 词，自然口语和更丰富的句式。' },
+  b2: { label: 'B2', description: '约 14–22 词，较复杂的从句和更丰富的词汇。' },
+};
 
 export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   weaknessCount,
@@ -28,6 +34,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   onGoReading,
 }) => {
   const [voiceCatalog, setVoiceCatalog] = useState<TTSVoiceOption[]>([]);
+  const [difficulty, setDifficulty] = useState(initialOptions.difficulty);
   const [randomVoiceEnabled, setRandomVoiceEnabled] = useState(initialOptions.randomVoiceEnabled);
   const [voicePool, setVoicePool] = useState<string[]>(initialOptions.voicePool);
   const [countMode, setCountMode] = useState<'infinite' | 'custom'>(
@@ -60,6 +67,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
     const safeCount =
       countMode === 'custom' ? Math.max(1, Math.min(200, Math.floor(customCount) || 10)) : null;
     onStart({
+      difficulty,
       randomVoiceEnabled,
       voicePool: activePool,
       targetCount: safeCount,
@@ -90,8 +98,9 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   }
 
   return (
-    <div className="flex-1 flex items-center justify-center px-6 py-4 overflow-y-auto">
-      <div className="w-full max-w-2xl rounded-xl bg-[#14161B] border border-white/[0.08] divide-y divide-white/[0.06]">
+    <div className="flex-1 min-h-0 flex flex-col items-center px-6 py-4 overflow-y-auto overscroll-y-contain">
+      {/* Auto margins center a short card and leave a tall card aligned with the scroll start. */}
+      <div className="my-auto w-full max-w-2xl shrink-0 rounded-xl bg-[#14161B] border border-white/[0.08] divide-y divide-white/[0.06]">
         {/* Header */}
         <div className="px-6 py-5">
           <h2 className="text-[16px] font-semibold text-zinc-100 tracking-tight">
@@ -106,7 +115,38 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
           </p>
         </div>
 
-        {/* 1. Drill Count Mode */}
+        <div className="px-6 py-4">
+          <div id="synthesis-difficulty-label" className="mb-2 text-[13px] font-medium text-zinc-200">
+            造句难度
+          </div>
+          <div
+            role="radiogroup"
+            aria-labelledby="synthesis-difficulty-label"
+            aria-describedby="synthesis-difficulty-description"
+            className="grid grid-cols-3 sm:grid-cols-5 gap-2"
+          >
+            {(Object.keys(DIFFICULTIES) as SynthesisDifficulty[]).map((level) => (
+              <label key={level} className="cursor-pointer">
+                <input
+                  type="radio"
+                  name="synthesis-difficulty"
+                  value={level}
+                  checked={difficulty === level}
+                  onChange={() => setDifficulty(level)}
+                  className="peer sr-only"
+                />
+                <span className="block rounded-lg border border-white/[0.07] bg-[#0D0E11] px-2 py-1.5 text-center text-[12px] font-medium text-zinc-400 transition-colors hover:text-zinc-200 peer-checked:border-emerald-500/40 peer-checked:bg-emerald-500/12 peer-checked:text-emerald-300 peer-focus-visible:outline-2 peer-focus-visible:outline-emerald-400">
+                  {DIFFICULTIES[level].label}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p id="synthesis-difficulty-description" className="mt-2 text-[11.5px] text-zinc-400">
+            {DIFFICULTIES[difficulty].description}
+          </p>
+        </div>
+
+        {/* Drill Count Mode */}
         <div className="px-6 py-4 space-y-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="text-[13px] font-medium text-zinc-200">练习题数</div>
@@ -172,11 +212,13 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
           )}
         </div>
 
-        {/* 2. Random Voice Pool Configuration */}
+        {/* Random Voice Pool Configuration */}
         <div className="px-6 py-4 space-y-3.5">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-[13px] font-medium text-zinc-200">每句随机切换发音人</div>
+              <div id="synthesis-random-voice-label" className="text-[13px] font-medium text-zinc-200">
+                每句随机切换发音人
+              </div>
               <div className="text-[11.5px] text-zinc-500 mt-0.5">
                 {!defaultVoice
                   ? '请先在语音设置中启用音色'
@@ -188,6 +230,9 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
 
             <button
               type="button"
+              role="switch"
+              aria-labelledby="synthesis-random-voice-label"
+              aria-checked={randomVoiceEnabled}
               disabled={voices.length === 0}
               onClick={() => setRandomVoiceEnabled((v) => !v)}
               className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${

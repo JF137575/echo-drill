@@ -134,9 +134,12 @@ export interface AppSettings {
   display: { zoomPercent: number };
 }
 
+export type SynthesisDifficulty = 'adaptive' | MaterialGenerateRequest['difficulty'];
+
 export interface SynthesisSessionConfig {
   randomVoiceEnabled: boolean;
   voicePool: string[];
+  difficulty?: SynthesisDifficulty;
 }
 
 export interface DrillItem {
