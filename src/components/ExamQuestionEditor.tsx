@@ -18,7 +18,7 @@ C. Water
 
 export function ExamQuestionEditor({ text, error, disabled, onChange }: ExamQuestionEditorProps) {
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ text: string; status: 'copied' | 'selected' } | null>(null);
   const copyStatus = copyFeedback?.text === text ? copyFeedback.status : null;
 

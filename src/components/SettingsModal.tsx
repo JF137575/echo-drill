@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check, Loader2, Square } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check, Monitor } from 'lucide-react';
+import { DEFAULT_ZOOM_PERCENT, DISPLAY_ZOOM_OPTIONS } from '../../electron/displayZoom';
 import {
   AppSettings,
   KeyBindings,
@@ -7,14 +8,14 @@ import {
   KokoroStatus,
   OllamaModelInfo,
   PromptKey,
-  TTSProviderName,
-  TTSVoiceOption,
+  TTSSettings,
 } from '../types';
 import { formatKeyCode, recordKeyBindingFromEvent } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { KokoroGpuNotice, KokoroInstallOptions } from './KokoroInstallOptions';
+import { VoiceControls } from './VoiceControls';
 
-export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio';
+export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio' | 'display';
 
 interface SettingsModalProps {
   open: boolean;
@@ -56,15 +57,6 @@ const PROMPT_ITEMS: Array<{ key: PromptKey; label: string; desc: string }> = [
 ];
 
 type RecordingAction = keyof KeyBindings | null;
-type VoiceField = 'voice' | 'voiceW' | 'voiceM';
-
-const VOICE_FIELDS = [
-  { key: 'voice', label: '默认发音人（读句 / 造句 / 无前缀行）', name: '默认音色', labelClass: 'text-zinc-400' },
-  { key: 'voiceW', label: 'W: 女声发音人', name: '女声', labelClass: 'text-emerald-300/85' },
-  { key: 'voiceM', label: 'M: 男声发音人', name: '男声', labelClass: 'text-sky-300/85' },
-] as const;
-
-const VOICE_SAMPLE = 'Take a moment to listen carefully. Have a wonderful day!';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -80,73 +72,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activePromptKey, setActivePromptKey] = useState<PromptKey>('readingGenerate');
   const [promptDraft, setPromptDraft] = useState<string>(settings.prompts.readingGenerate);
   const [promptSaved, setPromptSaved] = useState(false);
-  const [voices, setVoices] = useState<TTSVoiceOption[]>([]);
   const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus | null>(null);
   const [showKokoroReinstall, setShowKokoroReinstall] = useState(false);
   const kokoroInstallPendingRef = useRef(false);
-  const [voicePreview, setVoicePreview] = useState<{ key: VoiceField; loading: boolean } | null>(null);
-  const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
-  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const voicePreviewRequestRef = useRef(0);
   const tts = settings.tts;
-  const voiceSettings = tts.provider === 'kokoro' ? tts.kokoro : tts;
-
-  const updateVoice = (key: VoiceField, value: string) =>
-    onUpdate({ tts: tts.provider === 'kokoro'
-      ? { ...tts, kokoro: { ...tts.kokoro, [key]: value } }
-      : { ...tts, [key]: value } });
-
-  const stopVoicePreview = useCallback(() => {
-    voicePreviewRequestRef.current++;
-    const audio = voicePreviewAudioRef.current;
-    if (audio) {
-      audio.onended = null;
-      audio.onerror = null;
-      audio.pause();
-      voicePreviewAudioRef.current = null;
-    }
-  }, []);
+  const pendingTtsUpdates = useRef(0);
+  const latestTts = useRef(tts);
 
   useEffect(() => {
-    setVoicePreview(null);
-    setVoicePreviewError(null);
-    return stopVoicePreview;
-  }, [open, section, tts.provider, tts.rate, tts.proxyUrl, voiceSettings.voice, voiceSettings.voiceW, voiceSettings.voiceM, stopVoicePreview]);
+    if (pendingTtsUpdates.current === 0) latestTts.current = tts;
+  }, [tts]);
 
-  const handleVoicePreview = async (key: VoiceField) => {
-    stopVoicePreview();
-    setVoicePreviewError(null);
-    if (voicePreview?.key === key) {
-      setVoicePreview(null);
-      return;
-    }
-
-    const requestId = voicePreviewRequestRef.current;
-    setVoicePreview({ key, loading: true });
-    const finish = (failed: boolean) => {
-      if (requestId !== voicePreviewRequestRef.current) return;
-      stopVoicePreview();
-      setVoicePreview(null);
-      if (failed) {
-        setVoicePreviewError(tts.provider === 'kokoro'
-          ? '试听失败，请检查 Kokoro 的运行状态后重试。'
-          : '试听失败，请检查语音引擎或网络连接后重试。');
-      }
-    };
-
+  const updateTts = async (update: (current: TTSSettings) => TTSSettings) => {
+    const previous = latestTts.current;
+    const next = update(previous);
+    latestTts.current = next;
+    pendingTtsUpdates.current++;
     try {
-      const src = await window.echoAPI.tts.synthesize(VOICE_SAMPLE, voiceSettings[key]);
-      if (requestId !== voicePreviewRequestRef.current) return;
-      const audio = new Audio(src);
-      voicePreviewAudioRef.current = audio;
-      audio.onended = () => finish(false);
-      audio.onerror = () => finish(true);
-      await audio.play();
-      if (requestId === voicePreviewRequestRef.current) {
-        setVoicePreview({ key, loading: false });
-      }
-    } catch {
-      finish(true);
+      await onUpdate({ tts: next });
+    } catch (error) {
+      if (latestTts.current === next) latestTts.current = previous;
+      throw error;
+    } finally {
+      pendingTtsUpdates.current--;
     }
   };
 
@@ -155,7 +103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     kokoroInstallPendingRef.current = true;
     setKokoroStatus({ state: 'installing', progress: 0, stage: '准备安装…' });
     try {
-      await onUpdate({ tts: { ...tts, kokoroInstall, proxyUrl } });
+      await updateTts((current) => ({ ...current, kokoroInstall, proxyUrl }));
       const status = await window.echoAPI.tts.installKokoro();
       setKokoroStatus(status);
       if (status.state === 'ready') setShowKokoroReinstall(false);
@@ -234,8 +182,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open || section !== 'audio') return;
     let active = true;
-    setVoices([]);
-    void window.echoAPI.tts.listVoices().then((list) => { if (active) setVoices(list); });
     const refresh = async () => {
       const installPending = kokoroInstallPendingRef.current;
       const status = await window.echoAPI.tts.kokoroStatus();
@@ -248,7 +194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       active = false;
       clearInterval(timer);
     };
-  }, [open, section, tts.provider]);
+  }, [open, section]);
 
   // Keybinding recorder listener (supports single keys and Ctrl/Alt/Shift combos)
   useEffect(() => {
@@ -293,6 +239,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       id: 'audio',
       label: '语音与音效',
       icon: <Volume2 className={`w-4 h-4 ${section === 'audio' ? 'text-emerald-400' : 'text-zinc-500'}`} />,
+    },
+    {
+      id: 'display',
+      label: '界面',
+      icon: <Monitor className={`w-4 h-4 ${section === 'display' ? 'text-emerald-400' : 'text-zinc-500'}`} />,
     },
   ];
   const activeNav = navItems.find((item) => item.id === section) || navItems[0];
@@ -659,7 +610,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[12px] text-zinc-400">
-                  读句、造句与实战模式共享同一套按键映射。点击右侧按键框后按下目标键或组合键即可修改（Esc 取消）。
+                  点击右侧按键框后，按键盘键、组合键或鼠标侧键即可绑定（Esc 取消）。
                 </p>
                 <button
                   type="button"
@@ -719,7 +670,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }`}
                     >
                       {recording === row.key
-                        ? '请按键…'
+                        ? '等待输入…'
                         : formatKeyCode(settings.keybindings[row.key])}
                     </button>
                   </div>
@@ -728,23 +679,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
+          {section === 'display' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#0D0E11] p-4">
+              <label htmlFor="display-zoom" className="text-[13px] font-medium text-zinc-200">
+                页面缩放
+              </label>
+              <div className="flex items-center gap-2">
+                <select
+                  id="display-zoom"
+                  value={settings.display.zoomPercent}
+                  onChange={(event) => void onUpdate({ display: { zoomPercent: Number(event.target.value) } })}
+                  className="echo-select min-w-24 rounded-lg border border-white/[0.08] bg-[#14161B] py-2 pl-3 pr-8 text-[13px] font-medium tabular-nums text-zinc-200 focus:border-emerald-500/50 focus:outline-none"
+                >
+                  {DISPLAY_ZOOM_OPTIONS.map((percent) => <option key={percent} value={percent}>{percent}%</option>)}
+                </select>
+                <button
+                  type="button"
+                  disabled={settings.display.zoomPercent === DEFAULT_ZOOM_PERCENT}
+                  onClick={() => void onUpdate({ display: { zoomPercent: DEFAULT_ZOOM_PERCENT } })}
+                  className="cursor-pointer rounded-lg border border-white/[0.08] px-3 py-2 text-[12px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 disabled:cursor-default disabled:opacity-50"
+                >
+                  恢复 100%
+                </button>
+              </div>
+            </div>
+          )}
+
           {section === 'audio' && (
             <div className="space-y-4">
               {/* TTS Voices */}
               <div className="rounded-lg bg-[#0D0E11] border border-white/[0.07] p-4 space-y-4">
-                <div>
-                  <label htmlFor="tts-provider" className="block text-[12px] text-zinc-400 mb-1.5">
-                    语音引擎
-                  </label>
-                  <select
-                    id="tts-provider"
-                    value={tts.provider}
-                    onChange={(e) => void onUpdate({ tts: { ...tts, provider: e.target.value as TTSProviderName } })}
-                    className="echo-select w-full rounded-lg bg-[#14161B] border border-white/[0.08] px-3 py-2 text-[13px] text-zinc-200 focus:outline-none focus:border-emerald-500/50"
-                  >
-                    <option value="edge_neural">微软神经语音（Edge / Bing）</option>
-                    <option value="kokoro" disabled={!kokoroInstalled}>Kokoro（本地英语语音）</option>
-                  </select>
+                <VoiceControls settings={tts} kokoroAvailable={kokoroInstalled} onUpdate={updateTts} />
+                <div className="border-t border-white/[0.06] pt-2">
                   <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-zinc-400">
                     <span role="status">{kokoroStatus ? kokoroLabel : '正在检查 Kokoro…'}</span>
                     {gpuFallback && gpuFallback.reason !== 'unsupported_gpu' && gpuFallback.reason !== 'unsupported_platform' && (
@@ -805,53 +771,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {VOICE_FIELDS.map(({ key, label, name, labelClass }) => {
-                    const selectedVoice = voiceSettings[key];
-                    const previewing = voicePreview?.key === key;
-                    const waiting = previewing && voicePreview.loading;
-                    const action = waiting ? '取消' : previewing ? '停止' : '试听';
-
-                    return (
-                      <div key={key} className={key === 'voice' ? 'sm:col-span-2' : undefined}>
-                        <label htmlFor={`tts-${key}`} className={`mb-1.5 block text-[12px] ${labelClass}`}>
-                          {label}
-                        </label>
-                        <div className="flex items-stretch gap-2">
-                          <select
-                            id={`tts-${key}`}
-                            value={selectedVoice}
-                            onChange={(event) => void updateVoice(key, event.target.value)}
-                            className="echo-select min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#14161B] px-3 py-2 text-[12.5px] text-zinc-200 focus:border-emerald-500/50 focus:outline-none"
-                          >
-                            {!voices.some((voice) => voice.id === selectedVoice) && (
-                              <option value={selectedVoice}>{selectedVoice || '选择音色'}</option>
-                            )}
-                            {voices.map((voice) => (
-                              <option key={voice.id} value={voice.id}>
-                                {key === 'voice' ? `${voice.label} (${voice.id})` : voice.label}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            aria-label={`${action}${name}`}
-                            disabled={!selectedVoice}
-                            onClick={() => void handleVoicePreview(key)}
-                            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-[12px] text-zinc-300 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            {waiting ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              : previewing ? <Square className="h-3.5 w-3.5" />
-                                : <Volume2 className="h-3.5 w-3.5" />}
-                            {action}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                {voicePreviewError && <p role="alert" className="text-[12px] text-amber-300">{voicePreviewError}</p>}
-
                 <div>
                   <div className="flex items-center justify-between text-[12px] text-zinc-400 mb-2">
                     <span>语速</span>
@@ -866,7 +785,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={5}
                     value={settings.tts.rate}
                     onChange={(e) =>
-                      void onUpdate({ tts: { ...settings.tts, rate: Number(e.target.value) } })
+                      void updateTts((current) => ({ ...current, rate: Number(e.target.value) }))
                     }
                     className="echo-range w-full cursor-pointer"
                   />
@@ -876,21 +795,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pt-3.5 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <div className="flex items-center justify-between text-[12px] text-zinc-400 mb-2">
-                      <span>实战 · 段间思考停顿</span>
+                      <label htmlFor="exam-think-pause">实战 · 段间思考停顿</label>
                       <span className="font-mono tabular-nums text-zinc-300">
                         {(settings.tts.examThinkPauseSec ?? 3.5).toFixed(1)}s
                       </span>
                     </div>
                     <input
+                      id="exam-think-pause"
                       type="range"
-                      min={1.5}
-                      max={8}
-                      step={0.5}
+                      min={0}
+                      max={12}
+                      step={0.1}
                       value={settings.tts.examThinkPauseSec ?? 3.5}
                       onChange={(e) =>
-                        void onUpdate({
-                          tts: { ...settings.tts, examThinkPauseSec: Number(e.target.value) },
-                        })
+                        void updateTts((current) => ({ ...current, examThinkPauseSec: Number(e.target.value) }))
                       }
                       className="echo-range w-full cursor-pointer"
                     />
@@ -898,21 +816,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div>
                     <div className="flex items-center justify-between text-[12px] text-zinc-400 mb-2">
-                      <span>实战 · 响铃后停顿</span>
+                      <label htmlFor="exam-react-pause">实战 · 响铃后停顿</label>
                       <span className="font-mono tabular-nums text-zinc-300">
                         {(settings.tts.examReactPauseSec ?? 1.2).toFixed(1)}s
                       </span>
                     </div>
                     <input
+                      id="exam-react-pause"
                       type="range"
-                      min={0.6}
-                      max={3}
-                      step={0.2}
+                      min={0}
+                      max={5}
+                      step={0.1}
                       value={settings.tts.examReactPauseSec ?? 1.2}
                       onChange={(e) =>
-                        void onUpdate({
-                          tts: { ...settings.tts, examReactPauseSec: Number(e.target.value) },
-                        })
+                        void updateTts((current) => ({ ...current, examReactPauseSec: Number(e.target.value) }))
                       }
                       className="echo-range w-full cursor-pointer"
                     />

@@ -48,16 +48,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="titlebar-drag w-full shrink-0 border-b border-white/[0.06] bg-[#0D0E11] select-none">
-      <div className="pl-4 pr-3 py-2.5 flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-2 py-2.5 pl-3 pr-2 sm:gap-4 sm:pl-4 sm:pr-3">
         {/* Left: Brand + Mode Switcher */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           <div className="flex items-center gap-2 pr-1">
             <div className="w-6.5 h-6.5 rounded-md bg-[#14161B] border border-white/[0.08] flex items-center justify-center gap-[2px]">
               <span className="w-[2px] h-1.5 bg-zinc-500 rounded-full" />
               <span className="w-[2px] h-3 bg-emerald-400 rounded-full" />
               <span className="w-[2px] h-2 bg-zinc-300 rounded-full" />
             </div>
-            <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
+            <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 md:inline">
               EchoDrill
             </span>
           </div>
@@ -68,13 +68,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onModeChange('reading')}
               onDoubleClick={() => onModeDoubleClick('reading')}
               title="双击回到读句初始界面（保留原输入）"
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
+              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12.5px] font-medium transition-colors sm:px-3 ${
                 mode === 'reading'
                   ? 'bg-[#21242D] text-zinc-100'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <BookOpen className={`w-3.5 h-3.5 ${mode === 'reading' ? 'text-emerald-400' : 'text-zinc-500'}`} />
+              <BookOpen className={`hidden size-3.5 sm:block ${mode === 'reading' ? 'text-emerald-400' : 'text-zinc-500'}`} />
               读句模式
             </button>
             <button
@@ -82,13 +82,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onModeChange('synthesis')}
               onDoubleClick={() => onModeDoubleClick('synthesis')}
               title="双击回到造句初始配置界面"
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
+              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12.5px] font-medium transition-colors sm:px-3 ${
                 mode === 'synthesis'
                   ? 'bg-[#21242D] text-zinc-100'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Repeat className={`w-3.5 h-3.5 ${mode === 'synthesis' ? 'text-emerald-400' : 'text-zinc-500'}`} />
+              <Repeat className={`hidden size-3.5 sm:block ${mode === 'synthesis' ? 'text-emerald-400' : 'text-zinc-500'}`} />
               造句模式
             </button>
             <button
@@ -96,20 +96,20 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onModeChange('exam')}
               onDoubleClick={() => onModeDoubleClick('exam')}
               title="双击回到实战初始界面（保留原输入）"
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[12.5px] font-medium transition-colors cursor-pointer ${
+              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12.5px] font-medium transition-colors sm:px-3 ${
                 mode === 'exam'
                   ? 'bg-[#21242D] text-zinc-100'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Headphones className={`w-3.5 h-3.5 ${mode === 'exam' ? 'text-emerald-400' : 'text-zinc-500'}`} />
+              <Headphones className={`hidden size-3.5 sm:block ${mode === 'exam' ? 'text-emerald-400' : 'text-zinc-500'}`} />
               实战模式
             </button>
           </nav>
         </div>
 
         {/* Right: Ollama status + Bank + Settings + Window Controls */}
-        <div className="titlebar-no-drag flex items-center gap-2">
+        <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5 sm:gap-2">
           {ollamaOnline !== null && (
             <button
               type="button"
@@ -126,17 +126,18 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ollamaOnline ? 'bg-emerald-400' : 'bg-zinc-600'
                 }`}
               />
-              <span>{ollamaOnline ? 'Ollama 运行中' : 'Ollama 未启动'}</span>
+              <span className="hidden whitespace-nowrap md:inline">{ollamaOnline ? 'Ollama 运行中' : 'Ollama 未启动'}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenBank}
+            aria-label={`词库，${weaknessCount} 项`}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.07] text-[12.5px] text-zinc-300 transition-colors cursor-pointer"
           >
             <Database className="w-3.5 h-3.5 text-zinc-500" />
-            <span>词库</span>
+            <span className="hidden sm:inline">词库</span>
             <span className="ml-0.5 px-1.5 py-0.5 rounded bg-white/[0.06] text-[11px] font-mono tabular-nums text-zinc-300 leading-none">
               {weaknessCount}
             </span>
@@ -145,10 +146,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
+            aria-label="设置"
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#14161B] hover:bg-[#1B1E25] border border-white/[0.07] text-[12.5px] text-zinc-300 transition-colors cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5 text-zinc-500" />
-            <span>设置</span>
+            <span className="hidden sm:inline">设置</span>
           </button>
 
           <span className="w-px h-4 bg-white/[0.08] mx-1" />

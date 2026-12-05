@@ -11,6 +11,7 @@ import { AppSettings, DrillItem, PromptKey, WeaknessItem } from './types';
 import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
+import { listenForMouseShortcuts } from './utils/mouseShortcuts';
 
 function parseReadingLine(raw: string): { speaker: 'W' | 'M' | 'default'; spokenText: string } {
   const trimmed = raw.trim();
@@ -72,6 +73,8 @@ export function App() {
     setWeaknesses(w);
   }, []);
 
+  useEffect(listenForMouseShortcuts, []);
+
   useEffect(() => {
     (async () => {
       const s = await window.echoAPI.settings.get();
@@ -89,7 +92,7 @@ export function App() {
     const updated = await window.echoAPI.settings.update(patch);
     setSettings(updated);
     soundEngine.updateSettings(updated.sound);
-    if (updated.llm.provider === 'ollama') {
+    if (patch.llm && updated.llm.provider === 'ollama') {
       const res = await window.echoAPI.llm.listOllamaModels(updated.llm.ollamaBaseUrl);
       setOllamaOnline(res.online);
     }
@@ -128,10 +131,10 @@ export function App() {
       idx: number
     ): Promise<DrillItem> => {
       const tts = ttsSettingsRef.current ?? settings.tts;
-      const voiceId = getVoiceForSpeaker(tts, entry.speaker);
+      const voice = getVoiceForSpeaker(tts, entry.speaker);
       const [parsed, audioBase64] = await Promise.all([
         window.echoAPI.llm.parseSentence(entry.spokenText),
-        window.echoAPI.tts.synthesize(entry.spokenText, voiceId).catch(() => undefined),
+        voice && window.echoAPI.tts.synthesize(entry.spokenText, voice).catch(() => undefined),
       ]);
       return {
         id: `read_${sessionId}_${idx}`,
@@ -139,8 +142,8 @@ export function App() {
         units: parsed.units,
         targetNormalizedList: [],
         audioBase64,
-        ttsProvider: tts.provider,
-        voiceId,
+        ttsProvider: voice?.provider,
+        voiceId: voice?.id,
         speaker: entry.speaker,
         mode: 'reading',
       };
@@ -439,8 +442,7 @@ export function App() {
         {!synthesisActive ? (
           <SynthesisStart
             weaknessCount={weaknesses.length}
-            provider={settings.tts.provider}
-            defaultVoice={getVoiceForSpeaker(settings.tts)}
+            ttsSettings={settings.tts}
             initialOptions={synthesisOptions}
             onStart={(opts) => void handleStartSynthesis(opts)}
             onGoReading={() => setMode('reading')}

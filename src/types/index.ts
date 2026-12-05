@@ -1,3 +1,6 @@
+import type { TTSProviderName, VoiceSelection, VoiceSettings } from '../../electron/tts/voiceSettings';
+export type { TTSProviderName, VoiceSelection, VoiceRole } from '../../electron/tts/voiceSettings';
+
 export type UnitType = 'word' | 'phrase';
 
 export interface SemanticUnit {
@@ -95,8 +98,6 @@ export interface MaterialGenerateResult {
   questions?: ExamQuestion[];
 }
 
-export type TTSProviderName = 'edge_neural' | 'kokoro';
-
 export interface KokoroInstallSettings {
   packageSource: 'pypi' | 'tuna';
   modelSource: 'github' | 'huggingface' | 'custom';
@@ -116,12 +117,7 @@ export type KokoroStatus =
   | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
   | { state: 'error'; message: string };
 
-export interface TTSSettings {
-  provider: TTSProviderName;
-  voice: string;
-  voiceW: string;
-  voiceM: string;
-  kokoro: { voice: string; voiceW: string; voiceM: string };
+export interface TTSSettings extends VoiceSettings {
   kokoroInstall: KokoroInstallSettings;
   rate: number;
   proxyUrl: string;
@@ -135,10 +131,10 @@ export interface AppSettings {
   tts: TTSSettings;
   keybindings: KeyBindings;
   sound: SoundSettings;
+  display: { zoomPercent: number };
 }
 
-export interface TTSVoiceOption {
-  id: string;
+export interface TTSVoiceOption extends VoiceSelection {
   label: string;
   accent: 'US' | 'UK' | 'AU';
   gender: 'Female' | 'Male';
@@ -219,7 +215,8 @@ export interface EchoAPI {
     listVoices: () => Promise<TTSVoiceOption[]>;
     kokoroStatus: () => Promise<KokoroStatus>;
     installKokoro: () => Promise<KokoroStatus>;
-    synthesize: (text: string, voiceOverride?: string) => Promise<string>;
+    synthesize: (text: string, voice?: VoiceSelection) => Promise<string>;
+    previewVoice: (voice: VoiceSelection) => Promise<string>;
   };
   db: {
     listWeaknesses: () => Promise<WeaknessItem[]>;

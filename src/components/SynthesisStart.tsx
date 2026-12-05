@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Infinity as InfinityIcon, Hash, Check } from 'lucide-react';
-import { TTSProviderName, TTSVoiceOption } from '../types';
+import { TTSSettings, TTSVoiceOption } from '../types';
+import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
 
 export interface SynthesisLaunchOptions {
   randomVoiceEnabled: boolean;
@@ -11,8 +12,7 @@ export interface SynthesisLaunchOptions {
 
 interface SynthesisStartProps {
   weaknessCount: number;
-  provider: TTSProviderName;
-  defaultVoice: string;
+  ttsSettings: TTSSettings;
   initialOptions: SynthesisLaunchOptions;
   onStart: (options: SynthesisLaunchOptions) => void;
   onGoReading: () => void;
@@ -22,47 +22,37 @@ const PRESET_COUNTS = [5, 10, 15, 20];
 
 export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   weaknessCount,
-  provider,
-  defaultVoice,
+  ttsSettings,
   initialOptions,
   onStart,
   onGoReading,
 }) => {
-  const [voices, setVoices] = useState<TTSVoiceOption[]>([]);
+  const [voiceCatalog, setVoiceCatalog] = useState<TTSVoiceOption[]>([]);
   const [randomVoiceEnabled, setRandomVoiceEnabled] = useState(initialOptions.randomVoiceEnabled);
   const [voicePool, setVoicePool] = useState<string[]>(initialOptions.voicePool);
   const [countMode, setCountMode] = useState<'infinite' | 'custom'>(
     initialOptions.targetCount ? 'custom' : 'infinite'
   );
   const [customCount, setCustomCount] = useState<number>(initialOptions.targetCount || 10);
+  const voices = voiceCatalog.filter((voice) => isVoiceEnabled(ttsSettings, voice));
+  const selectedPool = voicePool.filter((key) => voices.some((voice) => voiceKey(voice) === key));
+  const activePool = selectedPool.length > 0 ? selectedPool : voices.slice(0, 3).map(voiceKey);
+  const defaultVoice = getVoiceForSpeaker(ttsSettings);
 
   useEffect(() => {
     let active = true;
-    setVoices([]);
     void window.echoAPI.tts.listVoices().then((list) => {
-      if (!active) return;
-      setVoices(list);
-      setVoicePool((prev) => {
-        const validPool = prev.filter((id) => list.some((voice) => voice.id === id));
-        if (validPool.length > 0) return validPool;
-        // Default starter pool: Aria + Jenny + Guy
-        const preferred = ['en-US-AriaNeural', 'en-US-JennyNeural', 'en-US-GuyNeural'].filter(
-          (id) => list.some((v) => v.id === id)
-        );
-        return preferred.length > 0 ? preferred : list.slice(0, 3).map((v) => v.id);
-      });
-    });
+      if (active) setVoiceCatalog(list);
+    }).catch(() => undefined);
     return () => { active = false; };
-  }, [provider]);
+  }, []);
 
-  const toggleVoice = (id: string) => {
-    setVoicePool((prev) => {
-      if (prev.includes(id)) {
-        if (prev.length <= 1) return prev; // Keep at least 1 voice selected
-        return prev.filter((v) => v !== id);
-      }
-      return [...prev, id];
-    });
+  const toggleVoice = (key: string) => {
+    if (activePool.includes(key)) {
+      if (activePool.length > 1) setVoicePool(activePool.filter((voice) => voice !== key));
+    } else {
+      setVoicePool([...activePool, key]);
+    }
   };
 
   const handleLaunch = () => {
@@ -71,7 +61,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
       countMode === 'custom' ? Math.max(1, Math.min(200, Math.floor(customCount) || 10)) : null;
     onStart({
       randomVoiceEnabled,
-      voicePool: voicePool.length > 0 ? voicePool : [defaultVoice],
+      voicePool: activePool,
       targetCount: safeCount,
     });
   };
@@ -188,14 +178,17 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
             <div>
               <div className="text-[13px] font-medium text-zinc-200">每句随机切换发音人</div>
               <div className="text-[11.5px] text-zinc-500 mt-0.5">
-                {randomVoiceEnabled
-                  ? `已选 ${voicePool.length} 位发音人，每题随机抽取`
-                  : `固定使用默认发音人（${defaultVoice}）`}
+                {!defaultVoice
+                  ? '请先在语音设置中启用音色'
+                  : randomVoiceEnabled
+                    ? `已选 ${activePool.length} 位发音人，每题随机抽取`
+                    : `固定使用默认发音人（${defaultVoice.id}）`}
               </div>
             </div>
 
             <button
               type="button"
+              disabled={voices.length === 0}
               onClick={() => setRandomVoiceEnabled((v) => !v)}
               className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
                 randomVoiceEnabled ? 'bg-emerald-500' : 'bg-zinc-700'
@@ -215,7 +208,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
                 <span>选择参与随机抽选的发音人（至少 1 位）</span>
                 <button
                   type="button"
-                  onClick={() => setVoicePool(voices.map((v) => v.id))}
+                  onClick={() => setVoicePool(voices.map(voiceKey))}
                   className="text-emerald-400 hover:text-emerald-300 cursor-pointer"
                 >
                   全选
@@ -224,12 +217,13 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {voices.map((v) => {
-                  const active = voicePool.includes(v.id);
+                  const key = voiceKey(v);
+                  const active = activePool.includes(key);
                   return (
                     <button
-                      key={v.id}
+                      key={key}
                       type="button"
-                      onClick={() => toggleVoice(v.id)}
+                      onClick={() => toggleVoice(key)}
                       className={`flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
                         active
                           ? 'bg-emerald-500/10 border-emerald-500/40 text-zinc-100'
@@ -239,7 +233,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
                       <div className="min-w-0 pr-2">
                         <div className="text-[12px] font-medium truncate">{v.label}</div>
                         <div className="text-[10.5px] font-mono text-zinc-500">
-                          {v.accent} · {v.gender === 'Female' ? '女声' : '男声'}
+                          {TTS_PROVIDER_LABELS[v.provider]} · {v.accent} · {v.gender === 'Female' ? '女声' : '男声'}
                         </div>
                       </div>
                       <span

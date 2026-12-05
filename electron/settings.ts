@@ -3,6 +3,43 @@ import path from 'path';
 import { app } from 'electron';
 import { DEFAULT_PROMPTS } from './llm/prompts';
 import { AppSettings, PromptKey } from './types';
+import { type VoiceSettings } from './tts/voiceSettings';
+import { DEFAULT_ZOOM_PERCENT, normalizeZoomPercent } from './displayZoom';
+
+interface LegacyVoiceSettings {
+  provider?: string;
+  voice?: string;
+  voiceW?: string;
+  voiceM?: string;
+  kokoro?: { voice?: string; voiceW?: string; voiceM?: string };
+}
+
+function migrateVoiceSettings(legacy: LegacyVoiceSettings = {}): VoiceSettings {
+  const edge = {
+    default: legacy.voice || 'en-US-AriaNeural',
+    W: legacy.voiceW || 'en-US-JennyNeural',
+    M: legacy.voiceM || 'en-US-GuyNeural',
+  };
+  const kokoro = {
+    default: legacy.kokoro?.voice || 'af_heart',
+    W: legacy.kokoro?.voiceW || 'af_bella',
+    M: legacy.kokoro?.voiceM || 'am_michael',
+  };
+  const provider = legacy.provider === 'kokoro' ? 'kokoro' : 'edge_neural';
+  const selected = provider === 'kokoro' ? kokoro : edge;
+  return {
+    enabledProviders: [provider],
+    enabledVoices: {
+      edge_neural: [...new Set(Object.values(edge))],
+      kokoro: [...new Set(Object.values(kokoro))],
+    },
+    roleVoices: {
+      default: { provider, id: selected.default },
+      W: { provider, id: selected.W },
+      M: { provider, id: selected.M },
+    },
+  };
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   llm: {
@@ -16,11 +53,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   prompts: { ...DEFAULT_PROMPTS },
   tts: {
-    provider: 'edge_neural',
-    voice: 'en-US-AriaNeural',
-    voiceW: 'en-US-JennyNeural',
-    voiceM: 'en-US-GuyNeural',
-    kokoro: { voice: 'af_heart', voiceW: 'af_bella', voiceM: 'am_michael' },
+    ...migrateVoiceSettings(),
     kokoroInstall: { packageSource: 'pypi', modelSource: 'github', modelMirrorUrl: '', useProxy: false },
     rate: 0,
     proxyUrl: '',
@@ -38,6 +71,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabled: true,
     volume: 0.45,
   },
+  display: { zoomPercent: DEFAULT_ZOOM_PERCENT },
 };
 
 function deepMerge<T extends Record<string, any>>(base: T, override: any): T {
@@ -76,11 +110,17 @@ export class SettingsStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw);
         const merged = deepMerge(DEFAULT_SETTINGS, parsed);
+        merged.display = { zoomPercent: normalizeZoomPercent(merged.display.zoomPercent) };
         let needsSave = false;
         const extraFlags: Record<string, unknown> = {};
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
         if (parsed._v4ExamDiverseMigrated) extraFlags._v4ExamDiverseMigrated = true;
         if (parsed._v4UnifiedKeysMigrated) extraFlags._v4UnifiedKeysMigrated = true;
+
+        if (parsed.tts && !parsed.tts.roleVoices) {
+          Object.assign(merged.tts, migrateVoiceSettings(parsed.tts));
+          needsSave = true;
+        }
 
         // Migrate legacy keybindings (v1/v2) to unified v4 keybindings across all modes
         if (!parsed._v4UnifiedKeysMigrated && !parsed?.keybindings?.playPause) {
@@ -124,6 +164,9 @@ export class SettingsStore {
 
   update(patch: Partial<AppSettings>): AppSettings {
     this.cache = deepMerge(this.cache, patch);
+    if (patch.display) {
+      this.cache.display.zoomPercent = normalizeZoomPercent(this.cache.display.zoomPercent);
+    }
     try {
       const tmp = `${this.filePath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this.cache, null, 2), 'utf-8');

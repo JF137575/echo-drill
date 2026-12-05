@@ -6,14 +6,22 @@ import { createInterface } from 'node:readline';
 import { KokoroGpuFallback, KokoroInstallSettings, KokoroStatus } from '../types';
 import { TTSProvider, TTSSynthesizeOptions, TTSVoiceOption } from './types';
 
-const VOICES: TTSVoiceOption[] = [
-  { id: 'af_heart', label: 'Heart · 美式女声', accent: 'US', gender: 'Female' },
-  { id: 'af_bella', label: 'Bella · 美式女声', accent: 'US', gender: 'Female' },
-  { id: 'am_michael', label: 'Michael · 美式男声', accent: 'US', gender: 'Male' },
-  { id: 'am_adam', label: 'Adam · 美式男声', accent: 'US', gender: 'Male' },
-  { id: 'bf_emma', label: 'Emma · 英式女声', accent: 'UK', gender: 'Female' },
-  { id: 'bm_george', label: 'George · 英式男声', accent: 'UK', gender: 'Male' },
-];
+// English entries in voices-v1.0.bin, grouped by accent and gender.
+const ENGLISH_VOICE_GROUPS = [
+  { prefix: 'af', accent: 'US', gender: 'Female', names: ['alloy', 'aoede', 'bella', 'heart', 'jessica', 'kore', 'nicole', 'nova', 'river', 'sarah', 'sky'] },
+  { prefix: 'am', accent: 'US', gender: 'Male', names: ['adam', 'echo', 'eric', 'fenrir', 'liam', 'michael', 'onyx', 'puck', 'santa'] },
+  { prefix: 'bf', accent: 'UK', gender: 'Female', names: ['alice', 'emma', 'isabella', 'lily'] },
+  { prefix: 'bm', accent: 'UK', gender: 'Male', names: ['daniel', 'fable', 'george', 'lewis'] },
+] as const;
+
+const VOICES: TTSVoiceOption[] = ENGLISH_VOICE_GROUPS.flatMap(({ prefix, accent, gender, names }) =>
+  names.map((name) => ({
+    id: `${prefix}_${name}`,
+    label: name[0].toUpperCase() + name.slice(1),
+    accent,
+    gender,
+  }))
+);
 
 const CUDA_HOME = process.env.CUDA_PATH || process.env.CUDA_HOME || '/usr/local/cuda';
 const PYPI = 'https://pypi.org/simple';

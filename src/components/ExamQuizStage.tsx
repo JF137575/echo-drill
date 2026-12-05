@@ -33,6 +33,7 @@ interface ExamQuizStageProps {
   countdownLabel: string;
   countdownProgress: number | null;
   playbackShortcut: string;
+  hasExamVoice: boolean;
   rewindShortcut: string;
   analyserRef: React.MutableRefObject<AnalyserNode | null>;
   audioRef: React.MutableRefObject<HTMLAudioElement | null>;
@@ -90,6 +91,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   countdownLabel,
   countdownProgress,
   playbackShortcut,
+  hasExamVoice,
   rewindShortcut,
   analyserRef,
   audioRef,
@@ -340,6 +342,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   const isAudioActive = phase !== 'ready' && phase !== 'finished';
 
   const orbStatusLine = (() => {
+    if (!hasExamVoice) return '请先在设置中启用音色';
     if (phase === 'ready') return `先浏览题干 · 按 ${playbackShortcut} 或点击上方开始`;
     if (phase === 'finished') return '音频播放完毕 · 可核对后交卷';
     if (isPaused) return countdownLabel || `已暂停 · 按 ${playbackShortcut} 继续`;
