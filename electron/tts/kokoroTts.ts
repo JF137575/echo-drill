@@ -122,10 +122,12 @@ class KokoroWorker {
   device?: WorkerResponse['device'];
   gpuFallback?: KokoroGpuFallback;
   closed = false;
+  readonly exited: Promise<void>;
 
   constructor(python: string, script: string, directory: string, cpuOnly: boolean) {
     this.child = spawn(python, ['-I', '-X', 'utf8', '-u', '-c', script, 'serve', directory,
       ...(cpuOnly ? ['--cpu'] : [])], { windowsHide: true, env: runtimeEnvironment() });
+    this.exited = new Promise((resolve) => this.child.once('close', () => resolve()));
     this.child.stderr.on('data', (data: Buffer) => console.warn('[Kokoro]', data.toString().trim()));
     this.child.on('error', (error) => this.close(error));
     this.child.on('exit', () => this.close());
@@ -172,6 +174,7 @@ export class KokoroTTSAdapter implements TTSProvider {
   private readonly marker: string;
   private installer?: ChildProcess;
   private installation?: Promise<KokoroStatus>;
+  private removal?: Promise<void>;
   private installProgress: { progress: number; stage: string; detail?: string } = {
     progress: 0,
     stage: '准备安装…',
@@ -202,12 +205,13 @@ export class KokoroTTSAdapter implements TTSProvider {
   }
 
   isInstalled(): boolean {
-    return fs.existsSync(this.marker) && fs.existsSync(this.python)
+    return !this.removal && fs.existsSync(this.marker) && fs.existsSync(this.python)
       && fs.existsSync(path.join(this.directory, 'kokoro-v1.0.onnx'))
       && fs.existsSync(path.join(this.directory, 'voices-v1.0.bin'));
   }
 
   status(startIfInstalled: boolean): KokoroStatus {
+    if (this.removal) return { state: 'uninstalling' };
     if (this.installation) {
       return {
         state: 'installing',
@@ -216,8 +220,8 @@ export class KokoroTTSAdapter implements TTSProvider {
         detail: this.installProgress.detail,
       };
     }
-    if (this.failure) return { state: 'error', message: this.failure };
-    if (!this.isInstalled()) return { state: 'not_installed' };
+    if (this.failure) return { state: 'error', message: this.failure, hasFiles: fs.existsSync(this.directory) };
+    if (!this.isInstalled()) return { state: fs.existsSync(this.directory) ? 'partial' : 'not_installed' };
     if (this.worker?.device && !this.worker.closed) {
       return { state: 'ready', device: this.worker.device, gpuFallback: this.worker.gpuFallback };
     }
@@ -226,11 +230,29 @@ export class KokoroTTSAdapter implements TTSProvider {
   }
 
   install(settings: KokoroInstallSettings, proxyUrl: string): Promise<KokoroStatus> {
+    if (this.removal) return Promise.reject(new Error('请等待 Kokoro 卸载完成。'));
     if (!this.installation) {
       this.setInstallProgress(0, '准备安装…', undefined, true);
       this.installation = this.setup(settings, proxyUrl).finally(() => { this.installation = undefined; });
     }
     return this.installation;
+  }
+
+  uninstall(): Promise<void> {
+    if (this.installation) return Promise.reject(new Error('请等待 Kokoro 安装完成。'));
+    if (this.removal) return this.removal;
+    this.removal = this.removeFiles().finally(() => { this.removal = undefined; });
+    return this.removal;
+  }
+
+  private async removeFiles(): Promise<void> {
+    const worker = this.worker;
+    worker?.close();
+    await this.starting?.catch(() => undefined);
+    await worker?.exited;
+    this.worker = undefined;
+    this.failure = undefined;
+    await fs.promises.rm(this.directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
 
   dispose(): void {
@@ -498,10 +520,12 @@ export class KokoroTTSAdapter implements TTSProvider {
 
   private getWorker(): Promise<KokoroWorker> {
     if (this.disposed) return Promise.reject(new Error('应用正在退出'));
+    if (this.removal) return Promise.reject(new Error('Kokoro 正在卸载。'));
     if (this.starting) return this.starting;
     if (this.worker && !this.worker.closed) return Promise.resolve(this.worker);
     const start = async (cpuOnly: boolean) => {
       if (this.disposed) throw new Error('应用正在退出');
+      if (this.removal) throw new Error('Kokoro 正在卸载。');
       const worker = new KokoroWorker(this.python, this.script(), this.directory, cpuOnly);
       this.worker = worker;
       try {

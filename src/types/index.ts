@@ -1,6 +1,6 @@
 import type { TTSProviderName, VoiceSelection, VoiceSettings } from '../../electron/tts/voiceSettings';
-import type { AppSettingsPatch, DictionaryAccent, DictionaryLookupResult, DifficultyLevel, DifficultyPreferences, SynthesisSessionConfig } from '../../electron/types';
-export type { DictionaryAccent, DictionaryLookupResult } from '../../electron/types';
+import type { AppSettingsPatch, ContextSource, DictionaryAccent, DictionaryLookupResult, DifficultyLevel, DifficultyPreferences, ExperimentalSettings, KokoroStatus, OfflineResource, OfflineResourceStatus, SynthesisSessionConfig } from '../../electron/types';
+export type { AppSettingsPatch, ContextSource, DictionaryAccent, DictionaryLookupResult, ExperimentalSettings, OfflineDownloadProgress, OfflineResource, OfflineResourceStatus } from '../../electron/types';
 export type { TTSProviderName, VoiceSelection, VoiceRole } from '../../electron/tts/voiceSettings';
 export type { DifficultyLevel, DifficultyPreferences, SynthesisDifficulty, SynthesisSessionConfig } from '../../electron/types';
 
@@ -13,6 +13,7 @@ export interface SemanticUnit {
   unit_type: UnitType;
   pos: string;
   meaning: string;
+  wordMeanings?: string[];
   isPunctuation?: boolean;
   group_id?: string;
 }
@@ -115,11 +116,7 @@ export interface KokoroGpuFallback {
   detail?: string;
 }
 
-export type KokoroStatus =
-  | { state: 'not_installed' | 'installed' | 'starting' }
-  | { state: 'installing'; progress?: number; stage?: string; detail?: string }
-  | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
-  | { state: 'error'; message: string };
+export type { KokoroStatus } from '../../electron/types';
 
 export interface RandomVoiceConfig {
   enabled: boolean;
@@ -144,7 +141,7 @@ export interface AppSettings {
   sound: SoundSettings;
   display: { zoomPercent: number };
   difficulties: DifficultyPreferences;
-  experimental: { dictionaryLookup: boolean };
+  experimental: ExperimentalSettings;
 }
 
 export interface TTSVoiceOption extends VoiceSelection {
@@ -199,8 +196,16 @@ export interface EchoAPI {
     resetPrompts: (key?: PromptKey) => Promise<AppSettings>;
   };
   dictionary: {
-    lookup: (word: string) => Promise<DictionaryLookupResult>;
+    lookup: (word: string, online?: boolean) => Promise<DictionaryLookupResult>;
     pronounce: (word: string, accent: DictionaryAccent) => Promise<string | null>;
+  };
+  offline: {
+    status: () => Promise<OfflineResourceStatus>;
+    install: (resource: OfflineResource) => Promise<OfflineResourceStatus>;
+    uninstall: (resource: OfflineResource) => Promise<{ status: OfflineResourceStatus; settings: AppSettings }>;
+    parseReading: (sentence: string) => Promise<SemanticUnit[]>;
+    translate: (sentence: string) => Promise<string>;
+    explainWord: (word: string, sentence: string, source: ContextSource) => Promise<string>;
   };
   llm: {
     listOllamaModels: (baseUrl?: string) => Promise<{
@@ -227,6 +232,7 @@ export interface EchoAPI {
     listVoices: () => Promise<TTSVoiceOption[]>;
     kokoroStatus: () => Promise<KokoroStatus>;
     installKokoro: () => Promise<KokoroStatus>;
+    uninstallKokoro: () => Promise<{ status: KokoroStatus; settings: AppSettings }>;
     synthesize: (text: string, voice?: VoiceSelection) => Promise<string>;
     previewVoice: (voice: VoiceSelection) => Promise<string>;
   };

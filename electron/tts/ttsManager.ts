@@ -42,6 +42,13 @@ export class TTSManager {
     );
   }
 
+  async uninstallKokoro(): Promise<void> {
+    await this.kokoro.uninstall();
+    const files = await fs.promises.readdir(this.cacheDir);
+    await Promise.all(files.filter((file) => /^[a-f0-9]{24}\.wav$/.test(file))
+      .map((file) => fs.promises.rm(path.join(this.cacheDir, file), { force: true })));
+  }
+
   private getCacheKey(provider: string, text: string, voice: string, rate: number): string {
     const raw = `${provider}|${voice}|${rate}|${text.trim()}`;
     return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
@@ -53,6 +60,7 @@ export class TTSManager {
     voice: VoiceSelection
   ): Promise<string> {
     const isKokoro = voice.provider === 'kokoro';
+    if (isKokoro && !this.kokoro.isInstalled()) throw new Error('请先在语音设置中安装 Kokoro');
     const activeVoice = voice.id;
     const primary = this.getProvider(isKokoro ? 'kokoro' : 'cn_bing_tts');
     const key = this.getCacheKey(isKokoro ? 'kokoro-v1.0' : primary.name, text, activeVoice, settings.rate);

@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 
 if [[ ! -d node_modules ]]; then
-  npm ci
+  ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 fi
 
 if [[ ! -f dist/index.html || ! -f dist/echo-drill.png || ! -f dist-electron/main.js ||

@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, ArrowRight, Check } from 'lucide-react';
 import { BankDrawer } from './components/BankDrawer';
-import { DictionaryLookup } from './components/DictionaryLookup';
+import { DictionaryLookup, type ReadingGloss } from './components/DictionaryLookup';
 import { ExamMode } from './components/ExamMode';
 import { PracticeStage } from './components/PracticeStage';
 import { ReadingIntake } from './components/ReadingIntake';
 import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, DifficultyPreferences, DrillItem, PromptKey, RandomVoiceConfig, SynthesisSessionConfig, WeaknessItem } from './types';
+import { AppSettings, AppSettingsPatch, DifficultyPreferences, DrillItem, PromptKey, RandomVoiceConfig, SynthesisSessionConfig, WeaknessItem } from './types';
 import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
@@ -36,7 +36,7 @@ export function App() {
 
   const [bankOpen, setBankOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [dictionaryWord, setDictionaryWord] = useState<string | null>(null);
+  const [dictionarySelection, setDictionarySelection] = useState<{ word: string; sentence?: string; gloss?: ReadingGloss } | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('llm');
 
   const openSettingsAt = (sec: SettingsSection = 'llm') => {
@@ -100,7 +100,7 @@ export function App() {
     })();
   }, [refreshData]);
 
-  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+  const handleUpdateSettings = async (patch: AppSettingsPatch) => {
     const updated = await window.echoAPI.settings.update(patch);
     setSettings(updated);
     soundEngine.updateSettings(updated.sound);
@@ -142,13 +142,14 @@ export function App() {
 
     if (entries.length === 0 || !settings) return;
 
+    const localReading = settings.experimental.localReading;
     const sessionId = ++readingSessionIdRef.current;
     setReadingLoading(true);
     setReadingFinished(false);
     setReadingQueue([]);
     setReadingIndex(0);
     setReadingTotal(entries.length);
-    setReadingLoadingText(`正在解析第 1 / ${entries.length} 句…`);
+    setReadingLoadingText(localReading ? '正在本地切词…' : `正在解析第 1 / ${entries.length} 句…`);
 
     const buildOne = async (
       entry: { speaker: 'W' | 'M' | 'default'; spokenText: string },
@@ -156,14 +157,16 @@ export function App() {
     ): Promise<DrillItem> => {
       const tts = ttsSettingsRef.current ?? settings.tts;
       const voice = getVoiceForSpeaker(tts, entry.speaker);
-      const [parsed, audioBase64] = await Promise.all([
-        window.echoAPI.llm.parseSentence(entry.spokenText),
-        voice && window.echoAPI.tts.synthesize(entry.spokenText, voice).catch(() => undefined),
+      const [units, audioBase64] = await Promise.all([
+        localReading
+          ? window.echoAPI.offline.parseReading(entry.spokenText)
+          : window.echoAPI.llm.parseSentence(entry.spokenText).then((parsed) => parsed.units),
+        !localReading && voice ? window.echoAPI.tts.synthesize(entry.spokenText, voice).catch(() => undefined) : undefined,
       ]);
       return {
         id: `read_${sessionId}_${idx}`,
         text: entry.spokenText,
-        units: parsed.units,
+        units,
         targetNormalizedList: [],
         audioBase64,
         ttsProvider: voice?.provider,
@@ -383,8 +386,11 @@ export function App() {
   }
 
   const currentReadingItem = readingQueue[readingIndex];
-  const onDictionaryLookup = settings.experimental.dictionaryLookup ? setDictionaryWord : undefined;
-  const isModalOpen = bankOpen || settingsOpen || dictionaryWord !== null;
+  const { experimental } = settings;
+  const onDictionaryLookup = experimental.dictionaryLookup || experimental.offlineDictionary
+    ? (word: string) => setDictionarySelection({ word })
+    : undefined;
+  const isModalOpen = bankOpen || settingsOpen || dictionarySelection !== null;
   const isReadingActive = mode === 'reading' && readingTotal > 0 && !readingFinished;
   const isSynthesisFiniteActive =
     mode === 'synthesis' &&
@@ -488,6 +494,12 @@ export function App() {
             isActive={mode === 'reading'}
             isModalOpen={isModalOpen}
             onSubmit={handleReadingSubmit}
+            offlineTranslation={experimental.offlineTranslation}
+            supplementWordMeanings={Boolean(onDictionaryLookup)}
+            onWordLookup={(word, sentence, gloss) => setDictionarySelection({
+              word, sentence: experimental.localReading ? sentence : undefined, gloss,
+            })}
+            wordLookupAvailable={Boolean(onDictionaryLookup) || experimental.localReading}
             onPrevSentence={() => setReadingIndex((i) => Math.max(0, i - 1))}
             canGoPrev={readingIndex > 0}
             onExitReading={handleExitReading}
@@ -601,6 +613,8 @@ export function App() {
             isActive={mode === 'synthesis'}
             isModalOpen={isModalOpen}
             onSubmit={handleSynthesisSubmit}
+            onWordLookup={(word, _sentence, gloss) => setDictionarySelection({ word, gloss })}
+            wordLookupAvailable={Boolean(onDictionaryLookup)}
             onExitReading={handleExitSynthesis}
             exitLabel="返回配置"
           />
@@ -625,13 +639,24 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         onUpdate={handleUpdateSettings}
+        onSettingsChange={setSettings}
         onResetKeybindings={handleResetKeybindings}
         onResetPrompts={handleResetPrompts}
         onOllamaStatusChange={setOllamaOnline}
       />
 
-      {dictionaryWord !== null && (
-        <DictionaryLookup key={dictionaryWord} word={dictionaryWord} onClose={() => setDictionaryWord(null)} />
+      {dictionarySelection && (
+        <DictionaryLookup
+          key={dictionarySelection.word}
+          word={dictionarySelection.word}
+          sentence={dictionarySelection.sentence}
+          gloss={dictionarySelection.gloss}
+          offlineEnabled={experimental.offlineDictionary}
+          onlineEnabled={experimental.dictionaryLookup}
+          dictionaryFallback={experimental.dictionaryFallback}
+          cloudEnabled={settings.llm.provider === 'openai_compatible'}
+          onClose={() => setDictionarySelection(null)}
+        />
       )}
     </div>
   );

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Volume2, Pause, Play, Check, RotateCcw, SkipBack } from 'lucide-react';
+import { Volume2, Pause, Play, Check, RotateCcw, Search, SkipBack } from 'lucide-react';
 import { DrillItem, KeyBindings, SemanticUnit, TTSSettings } from '../types';
+import { dictionaryWord, meaningWithoutPartOfSpeech } from '../utils/dictionaryMeaning';
 import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker, isVoiceEnabled } from '../utils/tts';
+import type { ReadingGloss } from './DictionaryLookup';
 
 interface PracticeStageProps {
   item: DrillItem;
@@ -11,6 +13,10 @@ interface PracticeStageProps {
   keybindings: KeyBindings;
   isActive: boolean;
   isModalOpen: boolean;
+  offlineTranslation?: boolean;
+  supplementWordMeanings?: boolean;
+  wordLookupAvailable?: boolean;
+  onWordLookup?: (word: string, sentence: string, gloss?: ReadingGloss) => void;
   onSubmit: (
     selectedKeys: string[],
     selectedMeta: Array<{ text: string; normalized: string; unit_type: 'word' | 'phrase' }>
@@ -32,33 +38,41 @@ function getToggleGroupKey(unit: SemanticUnit): string {
  * word tiles linked by a shared `group_id`, so left-click selects/deselects
  * the whole phrase while right-drag / right-click can pluck out individual words.
  */
-function expandPhraseUnits(units: SemanticUnit[]): SemanticUnit[] {
-  const result: SemanticUnit[] = [];
-  for (const u of units) {
-    if (u.isPunctuation || !/\s/.test(u.surface.trim())) {
-      result.push(u);
+function expandPhraseUnits(units: SemanticUnit[]) {
+  const tiles: SemanticUnit[] = [];
+  const phraseGlosses = new Map<string, ReadingGloss & { anchorId: string }>();
+  for (const unit of units) {
+    if (unit.isPunctuation) {
+      tiles.push(unit);
       continue;
     }
-    const words = u.surface.trim().split(/\s+/).filter(Boolean);
-    if (words.length <= 1) {
-      result.push(u);
+    const words = unit.surface.trim().split(/\s+/);
+    const groupId = unit.group_id || (words.length > 1 ? `ai_${unit.id}` : undefined);
+    if (!groupId) {
+      tiles.push(unit);
       continue;
     }
-    const aiGroupId = u.group_id || `ai_${u.id}`;
-    words.forEach((word, idx) => {
-      result.push({
-        id: `${u.id}_w${idx}`,
+    if (unit.meaning && !phraseGlosses.has(groupId)) {
+      phraseGlosses.set(groupId, {
+        anchorId: words.length > 1 ? `${unit.id}_w0` : unit.id,
+        phrase: unit.normalized,
+        pos: unit.pos,
+        meaning: unit.meaning,
+      });
+    }
+    words.forEach((word, index) => {
+      tiles.push({
+        id: words.length > 1 ? `${unit.id}_w${index}` : unit.id,
         surface: word,
-        normalized: u.normalized,
-        pos: idx === 0 ? u.pos : '',
-        meaning: idx === 0 ? u.meaning : '',
-        unit_type: 'phrase',
-        group_id: aiGroupId,
-        isPunctuation: false,
+        normalized: unit.normalized,
+        pos: '',
+        meaning: unit.wordMeanings?.[index] ?? '',
+        unit_type: words.length > 1 ? 'phrase' : unit.unit_type,
+        group_id: groupId,
       });
     });
   }
-  return result;
+  return { tiles, phraseGlosses };
 }
 
 /** Build phrase text from ordered unit IDs; inserts " ... " if separated by unselected words */
@@ -88,6 +102,10 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   keybindings,
   isActive,
   isModalOpen,
+  offlineTranslation,
+  supplementWordMeanings,
+  wordLookupAvailable,
+  onWordLookup,
   onSubmit,
   onPrevSentence,
   canGoPrev,
@@ -96,11 +114,67 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   bufferHint,
 }) => {
   const [phase, setPhase] = useState<'masked' | 'revealed'>('masked');
-  const [unitsState, setUnitsState] = useState<SemanticUnit[]>(() => expandPhraseUnits(item.units));
+  const { tiles, phraseGlosses } = useMemo(() => expandPhraseUnits(item.units), [item.units]);
+  const [unitsState, setUnitsState] = useState<SemanticUnit[]>(tiles);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [customGroups, setCustomGroups] = useState<Record<string, string[]>>({});
   const [rightDragPreviewIds, setRightDragPreviewIds] = useState<Set<string>>(new Set());
   const [hoveredGroupKey, setHoveredGroupKey] = useState<string | null>(null);
+  const [translation, setTranslation] = useState('');
+  const [translationLoading, setTranslationLoading] = useState(false);
+  const [translationError, setTranslationError] = useState('');
+  const translationRequest = useRef(0);
+  const [supplementalGlosses, setSupplementalGlosses] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setSupplementalGlosses({});
+    if (!isActive || !supplementWordMeanings) return;
+    const words = [...new Set(tiles
+      .filter((unit) => !unit.meaning && dictionaryWord.test(unit.surface))
+      .map((unit) => unit.surface.toLowerCase()))];
+    let active = true;
+    const fill = async () => {
+      for (let i = 0; active && i < words.length; i += 4) {
+        await Promise.all(words.slice(i, i + 4).map(async (word) => {
+          const entry = await window.echoAPI.dictionary.lookup(word).catch(() => undefined);
+          if (active && entry?.status === 'found' && entry.meanings[0]) {
+            setSupplementalGlosses((current) => ({ ...current, [word]: entry.meanings[0] }));
+          }
+        }));
+      }
+    };
+    void fill();
+    return () => { active = false; };
+  }, [item.id, tiles, isActive, supplementWordMeanings]);
+
+  useEffect(() => {
+    setTranslation('');
+    setTranslationError('');
+    setTranslationLoading(false);
+    return () => { translationRequest.current++; };
+  }, [item.id, offlineTranslation]);
+
+  const translateSentence = async () => {
+    if (translation) {
+      setTranslation('');
+      return;
+    }
+    const request = ++translationRequest.current;
+    setTranslationLoading(true);
+    setTranslationError('');
+    try {
+      const text = await window.echoAPI.offline.translate(item.text);
+      if (request === translationRequest.current) setTranslation(text);
+    } catch (error) {
+      if (request === translationRequest.current) {
+        setTranslationError(error instanceof Error
+          ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+          : '离线翻译失败，请重试。');
+      }
+    } finally {
+      if (request === translationRequest.current) setTranslationLoading(false);
+    }
+  };
 
   // Refs for synchronous access during pointer drags and keyboard shortcuts
   const unitsStateRef = useRef<SemanticUnit[]>(unitsState);
@@ -151,9 +225,8 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
 
   // Reset state whenever the drill item changes
   useEffect(() => {
-    const expanded = expandPhraseUnits(item.units);
-    unitsStateRef.current = expanded;
-    setUnitsState(expanded);
+    unitsStateRef.current = tiles;
+    setUnitsState(tiles);
     setPhase('masked');
     setSelectedIds(new Set());
     setCustomGroups({});
@@ -427,8 +500,10 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     if (!isActive || isModalOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const target = e.target as HTMLElement;
+      const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.key === 'Enter' || e.key === ' ') && target?.closest?.('[data-reading-tool]')) return;
 
       // Check combo-capable replay FIRST (e.g. Ctrl+R before plain R), and dedicated playFromStart (default Tab)
       if (
@@ -809,6 +884,14 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   ? `ai:${unit.group_id}`
                   : null;
                 const isGroupHovered = Boolean(myHoverKey && hoveredGroupKey === myHoverKey);
+                const phraseGloss = unit.group_id ? phraseGlosses.get(unit.group_id) : undefined;
+                const gloss = phraseGloss ?? ((unit.meaning || unit.pos) ? { pos: unit.pos, meaning: unit.meaning } : undefined);
+                const supplemental = supplementalGlosses[unit.surface.toLowerCase()];
+                const visibleMeaning = meaningWithoutPartOfSpeech(unit.meaning || supplemental || '');
+                const visiblePhraseMeaning = phraseGloss?.anchorId === unit.id
+                  ? meaningWithoutPartOfSpeech(phraseGloss.meaning ?? '')
+                  : '';
+                const canOpenGloss = onWordLookup && dictionaryWord.test(unit.surface) && (wordLookupAvailable || gloss);
 
                 return (
                   <div
@@ -867,28 +950,55 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                       />
                     )}
 
-                    {/* Compact POS + Contextual Chinese Meaning */}
-                    <div className="unit-meta mt-1 flex items-center gap-1 text-[11px] leading-tight text-zinc-400 max-w-[180px] text-center">
-                      {unit.pos && (
-                        <span
-                          className={`font-mono text-[10px] ${
-                            isSelected || isPreviewing
-                              ? 'text-emerald-300/90'
-                              : isPhrase
-                              ? 'text-emerald-400/75'
-                              : 'text-zinc-500'
-                          }`}
+                    <div className="unit-meta mt-1 flex min-h-3 items-center text-[11px] leading-tight text-zinc-400 max-w-[180px] text-center">
+                      {canOpenGloss ? (
+                        <button
+                          type="button"
+                          data-reading-tool
+                          aria-label={`查看 ${unit.surface} 的词义`}
+                          title={visibleMeaning || '查看词义'}
+                          onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}
+                          onClick={() => {
+                            audioRef.current?.pause();
+                            window.speechSynthesis?.cancel();
+                            setIsPlayingAudio(false);
+                            onWordLookup(unit.surface, item.text, gloss);
+                          }}
+                          className="cursor-pointer truncate rounded-sm hover:text-emerald-300 hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400"
                         >
-                          {unit.pos}
-                        </span>
-                      )}
-                      {unit.meaning && <span className="truncate">{unit.meaning}</span>}
+                          {visibleMeaning || <Search aria-hidden="true" className="size-3" />}
+                        </button>
+                      ) : visibleMeaning && <span className="truncate" title={visibleMeaning}>{visibleMeaning}</span>}
                     </div>
+                    {visiblePhraseMeaning && (
+                      <span
+                        className="mt-0.5 max-w-[180px] truncate text-center text-[11px] leading-tight text-emerald-400/80"
+                        title={phraseGloss?.phrase}
+                      >
+                        {visiblePhraseMeaning}
+                      </span>
+                    )}
                   </div>
                 );
               })}
               </div>
             </div>
+
+            {offlineTranslation && (
+              <div className="mt-2 space-y-2 px-2">
+                <button
+                  type="button"
+                  data-reading-tool
+                  onClick={() => void translateSentence()}
+                  disabled={translationLoading}
+                  className="cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06] disabled:cursor-wait"
+                >
+                  {translationLoading ? '正在离线翻译…' : translation ? '隐藏译文' : '翻译本句'}
+                </button>
+                {translation && <p aria-live="polite" className="max-h-24 overflow-y-auto text-sm leading-relaxed text-zinc-200">{translation}</p>}
+                {translationError && <p role="alert" className="text-xs text-amber-300">{translationError}</p>}
+              </div>
+            )}
 
             {/* Pinned Revealed Action Footer */}
             <div className="mt-5 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-4 shrink-0">

@@ -10,6 +10,8 @@ export interface SemanticUnit {
   unit_type: UnitType;
   pos: string;
   meaning: string;
+  /** Individual glosses in surface word order, when this unit carries a phrase gloss. */
+  wordMeanings?: string[];
   isPunctuation?: boolean;
   /** Shared across separated parts of a discontinuous phrase, e.g. "put ... in place" */
   group_id?: string;
@@ -119,10 +121,10 @@ export interface KokoroGpuFallback {
 }
 
 export type KokoroStatus =
-  | { state: 'not_installed' | 'installed' | 'starting' }
+  | { state: 'not_installed' | 'partial' | 'installed' | 'starting' | 'uninstalling' }
   | { state: 'installing'; progress?: number; stage?: string; detail?: string }
   | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
-  | { state: 'error'; message: string };
+  | { state: 'error'; message: string; hasFiles?: boolean };
 
 export interface RandomVoiceConfig {
   enabled: boolean;
@@ -147,11 +149,30 @@ export interface AppSettings {
   sound: SoundSettings;
   display: { zoomPercent: number };
   difficulties: DifficultyPreferences;
-  experimental: { dictionaryLookup: boolean };
+  experimental: ExperimentalSettings;
 }
 
+export interface ExperimentalSettings {
+  dictionaryLookup: boolean;
+  dictionaryFallback: boolean;
+  offlineDictionary: boolean;
+  localReading: boolean;
+  offlineTranslation: boolean;
+}
+
+export type OfflineResource = 'dictionary' | 'translation';
+export interface OfflineDownloadProgress {
+  downloaded: number;
+  total: number;
+  phase: 'downloading' | 'preparing';
+}
+export type OfflineResourceStatus = Record<OfflineResource, 'missing' | 'partial' | 'installing' | 'ready' | 'removing'> & {
+  progress: Partial<Record<OfflineResource, OfflineDownloadProgress>>;
+};
+export type ContextSource = 'ollama' | 'cloud';
+
 export type DictionaryLookupResult =
-  | { status: 'found'; word: string; uk: string; us: string; meanings: string[] }
+  | { status: 'found'; word: string; uk: string; us: string; meanings: string[]; source?: 'offline' }
   | { status: 'not_found' | 'unavailable' | 'invalid' | 'disabled' };
 
 export type DictionaryAccent = 'uk' | 'us';
@@ -164,8 +185,9 @@ export interface DifficultyPreferences {
   synthesis: SynthesisDifficulty;
 }
 
-export type AppSettingsPatch = Omit<Partial<AppSettings>, 'difficulties'> & {
+export type AppSettingsPatch = Omit<Partial<AppSettings>, 'difficulties' | 'experimental'> & {
   difficulties?: Partial<DifficultyPreferences>;
+  experimental?: Partial<ExperimentalSettings>;
 };
 
 export interface SynthesisSessionConfig {

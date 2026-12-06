@@ -1,8 +1,13 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Square, Volume2, X } from 'lucide-react';
-import type { DictionaryAccent, DictionaryLookupResult } from '../types';
+import type { ContextSource, DictionaryAccent, DictionaryLookupResult } from '../types';
 
 export type DictionaryLookupHandler = (word: string) => void;
+export interface ReadingGloss {
+  pos?: string;
+  meaning?: string;
+  phrase?: string;
+}
 
 export function DictionaryWords({ text, onLookup }: { text: string; onLookup?: DictionaryLookupHandler }) {
   if (!onLookup) return text;
@@ -35,9 +40,23 @@ const accents = [
   { value: 'us', label: '美式' },
 ] as const;
 
-export function DictionaryLookup({ word, onClose }: { word: string; onClose: () => void }) {
+export function DictionaryLookup({ word, sentence, gloss, onlineEnabled, offlineEnabled, dictionaryFallback, cloudEnabled, onClose }: {
+  word: string;
+  sentence?: string;
+  gloss?: ReadingGloss;
+  onlineEnabled: boolean;
+  offlineEnabled: boolean;
+  dictionaryFallback: boolean;
+  cloudEnabled: boolean;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<DictionaryLookupResult | null>(null);
+  const [useOnline, setUseOnline] = useState(false);
+  const [contextMeaning, setContextMeaning] = useState('');
+  const [contextError, setContextError] = useState('');
+  const [contextLoading, setContextLoading] = useState(false);
+  const hasDictionary = offlineEnabled || onlineEnabled;
   const [pronunciation, setPronunciation] = useState<{ accent: DictionaryAccent; loading: boolean } | null>(null);
   const [pronunciationError, setPronunciationError] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -63,13 +82,30 @@ export function DictionaryLookup({ word, onClose }: { word: string; onClose: () 
   }, [stopPronunciation]);
 
   useEffect(() => {
+    if (!hasDictionary) return;
     let active = true;
-    void window.echoAPI.dictionary.lookup(word).then(
+    void window.echoAPI.dictionary.lookup(word, useOnline).then(
       (entry) => { if (active) setResult(entry); },
       () => { if (active) setResult({ status: 'unavailable' }); }
     );
     return () => { active = false; };
-  }, [word]);
+  }, [word, hasDictionary, useOnline, offlineEnabled, dictionaryFallback]);
+
+  const explain = async (source: ContextSource) => {
+    if (!sentence) return;
+    setContextLoading(true);
+    setContextMeaning('');
+    setContextError('');
+    try {
+      setContextMeaning(await window.echoAPI.offline.explainWord(word, sentence, source));
+    } catch {
+      setContextError(source === 'ollama'
+        ? '本地解释暂不可用，请确认本机 Ollama 与所选模型可用。'
+        : '云端解释暂不可用，请检查模型设置。');
+    } finally {
+      setContextLoading(false);
+    }
+  };
 
   const playPronunciation = async (accent: DictionaryAccent) => {
     stopPronunciation();
@@ -125,8 +161,9 @@ export function DictionaryLookup({ word, onClose }: { word: string; onClose: () 
             <h2 id="dictionary-word" className="break-words text-xl font-semibold text-zinc-100">{word}</h2>
             {result?.status === 'found' && (result.uk || result.us) && (
               <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
-                {result.uk && <span>英 /{result.uk}/</span>}
+                {result.uk && <span>{result.source === 'offline' ? '音标' : '英'} /{result.uk}/</span>}
                 {result.us && <span>美 /{result.us}/</span>}
+                {result.source === 'offline' && result.word !== word.toLowerCase() && <span>原形 {result.word}</span>}
               </div>
             )}
           </div>
@@ -139,7 +176,7 @@ export function DictionaryLookup({ word, onClose }: { word: string; onClose: () 
             <X className="size-4" />
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {onlineEnabled && <div className="flex flex-wrap items-center gap-2">
           {accents.map(({ value, label }) => {
             const active = pronunciation?.accent === value;
             const Icon = active ? (pronunciation.loading ? Loader2 : Square) : Volume2;
@@ -157,23 +194,77 @@ export function DictionaryLookup({ word, onClose }: { word: string; onClose: () 
               </button>
             );
           })}
+          {offlineEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                setResult(null);
+                setUseOnline((current) => !current);
+              }}
+              className="cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06]"
+            >
+              {useOnline ? '查看离线词义' : '查看在线词义'}
+            </button>
+          )}
           {pronunciationError && <p role="status" className="text-xs text-amber-300">发音暂时不可用，请重试。</p>}
-        </div>
-        <div aria-live="polite" className="text-sm leading-relaxed">
+        </div>}
+        {hasDictionary && <div aria-live="polite" className="text-sm leading-relaxed">
           {result?.status === 'found' ? (
             <ul className="list-disc space-y-1.5 pl-5 marker:text-emerald-400/70">
               {result.meanings.map((meaning) => <li key={meaning}>{meaning}</li>)}
             </ul>
           ) : result ? (
-            <p className="text-amber-300">{lookupMessages[result.status]}</p>
+            <p className="text-amber-300">
+              {result.status === 'unavailable' && offlineEnabled && !useOnline && !dictionaryFallback
+                ? '离线词库暂不可用，请检查实验性功能中的安装状态。'
+                : lookupMessages[result.status]}
+            </p>
           ) : (
             <p className="flex items-center gap-2 text-zinc-400">
               <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
               正在查词…
             </p>
           )}
-        </div>
-        {result?.status === 'found' && <p className="text-xs text-zinc-500">有道词典</p>}
+        </div>}
+        {result?.status === 'found' && <p className="text-xs text-zinc-500">{result.source === 'offline' ? 'ECDICT · 候选义项' : '有道词典'}</p>}
+        {(gloss?.pos || gloss?.meaning) && (
+          <div className="space-y-1 rounded-md border border-white/[0.08] px-3 py-2 text-sm text-zinc-200">
+            {gloss.phrase && <p className="font-medium">{gloss.phrase}</p>}
+            {gloss.pos && <p className="text-xs text-zinc-400">词性 {gloss.pos}</p>}
+            {gloss.meaning && <p>{gloss.meaning}</p>}
+          </div>
+        )}
+        {sentence && (
+          <div className="space-y-2 border-t border-white/[0.08] pt-3">
+            <p className="text-xs leading-relaxed text-zinc-400">{sentence}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={contextLoading}
+                onClick={() => void explain('ollama')}
+                className="cursor-pointer rounded-md border border-emerald-400/25 px-2.5 py-1.5 text-xs text-emerald-300 hover:bg-emerald-400/10 disabled:cursor-wait"
+              >
+                本地语境解释
+              </button>
+              {cloudEnabled && (
+                <button
+                  type="button"
+                  disabled={contextLoading}
+                  title="将此句和选中词发送给已配置的云端模型"
+                  onClick={() => void explain('cloud')}
+                  className="cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06] disabled:cursor-wait"
+                >
+                  云端语境解释
+                </button>
+              )}
+            </div>
+            <div aria-live="polite" className="text-sm text-zinc-200">
+              {contextLoading && '正在判断语境义…'}
+              {contextMeaning}
+              {contextError && <span className="text-amber-300">{contextError}</span>}
+            </div>
+          </div>
+        )}
       </div>
     </dialog>
   );

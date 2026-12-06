@@ -19,6 +19,10 @@
     "directories": {
       "output": "release"
     },
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/bin/**",
+      "node_modules/@img/**"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
@@ -45,6 +49,8 @@
     }
   },
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "csv-parse": "6.1.0",
     "lucide-react": "^0.468.0",
     "msedge-tts": "^1.3.1",
     "react": "^19.0.0",

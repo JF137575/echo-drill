@@ -2,16 +2,17 @@ import { LLMSettings, SemanticUnit } from '../types';
 import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
 
-const COMMON_PHRASES: Array<{ phrase: string; meaning: string }> = [
+const putInPlaceMeaning = '落实；实施；放到位';
+const COMMON_PHRASES: Array<{ phrase: string; meaning: string; inflections?: string[] }> = [
   { phrase: "i'm afraid not", meaning: '恐怕不是' },
   { phrase: 'in the middle of', meaning: '在……中间' },
-  { phrase: 'turn out to be', meaning: '结果是' },
+  { phrase: 'turn out to be', meaning: '结果是', inflections: ['turned', 'turns', 'turning'] },
   { phrase: 'on the other hand', meaning: '另一方面' },
   { phrase: 'as a matter of fact', meaning: '事实上' },
   { phrase: 'take care of', meaning: '照顾；处理' },
   { phrase: 'come up with', meaning: '想出；提出' },
   { phrase: 'the way to', meaning: '去……的路' },
-  { phrase: 'put in place', meaning: '落实；实施' },
+  { phrase: 'put in place', meaning: putInPlaceMeaning, inflections: ['puts', 'putting'] },
   { phrase: 'a bunch of', meaning: '一群；一堆' },
   { phrase: 'a couple of', meaning: '几个；一对' },
   { phrase: 'a lot of', meaning: '许多' },
@@ -40,7 +41,14 @@ const COMMON_PHRASES: Array<{ phrase: string; meaning: string }> = [
   { phrase: 'of course', meaning: '当然' },
   { phrase: 'by the way', meaning: '顺便说一下' },
   { phrase: 'all of a sudden', meaning: '突然' },
+  { phrase: 'put off', meaning: '推迟；使反感' },
+  { phrase: 'turn off', meaning: '关闭；使反感', inflections: ['turned', 'turns', 'turning'] },
 ];
+
+const phrasePatterns = COMMON_PHRASES.map(({ phrase, meaning, inflections = [] }) => {
+  const [head, ...tail] = phrase.split(' ');
+  return { phrase, meaning, heads: new Set([head, ...inflections]), tail };
+}).sort((a, b) => b.tail.length - a.tail.length);
 
 const PUNCT_REGEX = /^[.,!?;:"'()[\]{}—–\-…]+$/;
 
@@ -245,20 +253,38 @@ async function lookupWebDict(word: string): Promise<{ pos: string; meaning: stri
   }
 }
 
-/**
- * Fallback chunker: longest-match phrase dictionary + intact No.4/abbreviations + optional web dict lookup.
- */
-export async function fallbackParseSentence(sentence: string): Promise<SemanticUnit[]> {
-  const tokens = sentence.match(SMART_TOKEN_REGEX) || [];
-  const sortedPhrases = [...COMMON_PHRASES].sort(
-    (a, b) => b.phrase.split(' ').length - a.phrase.split(' ').length
-  );
+function findPutInPlaceTail(tokens: string[], head: number): number | undefined {
+  if (!['put', 'puts', 'putting'].includes(tokens[head])) return;
+  for (let i = head + 1; i <= head + 9 && /^[a-z0-9]/.test(tokens[i] ?? ''); i++) {
+    if (i > head + 1 && tokens[i] === 'in' && tokens[i + 1] === 'place' && tokens[i + 2] !== 'of') return i;
+  }
+}
 
+/** Longest-match phrase dictionary with intact No.4 and abbreviations. */
+export function parseLocalSentence(sentence: string): SemanticUnit[] {
+  const tokens = sentence.match(SMART_TOKEN_REGEX) || [];
+  const normalizedTokens = tokens.map((token) => token.toLowerCase().replaceAll('’', "'"));
   const units: SemanticUnit[] = [];
+  let putInPlace: { tail: number; group: string } | undefined;
   let i = 0;
   let seq = 1;
 
   while (i < tokens.length) {
+    if (putInPlace?.tail === i) {
+      units.push({
+        id: `u${seq++}`,
+        surface: tokens.slice(i, i + 2).join(' '),
+        normalized: 'put ... in place',
+        unit_type: 'phrase',
+        pos: '',
+        meaning: '',
+        group_id: putInPlace.group,
+      });
+      putInPlace = undefined;
+      i += 2;
+      continue;
+    }
+
     if (PUNCT_REGEX.test(tokens[i])) {
       units.push({
         id: `u${seq++}`,
@@ -286,40 +312,56 @@ export async function fallbackParseSentence(sentence: string): Promise<SemanticU
       continue;
     }
 
-    let matched = false;
-    for (const entry of sortedPhrases) {
-      const parts = entry.phrase.split(' ');
-      if (i + parts.length <= tokens.length) {
-        const slice = tokens.slice(i, i + parts.length);
-        if (slice.map((s) => s.toLowerCase()).join(' ') === entry.phrase) {
-          units.push({
-            id: `u${seq++}`,
-            surface: slice.join(' '),
-            normalized: entry.phrase,
-            unit_type: 'phrase',
-            pos: 'phr.',
-            meaning: entry.meaning,
-          });
-          i += parts.length;
-          matched = true;
-          break;
-        }
-      }
+    const entry = phrasePatterns.find(({ heads, tail, phrase }) => (
+      heads.has(normalizedTokens[i]) &&
+      (!putInPlace || i + tail.length < putInPlace.tail) &&
+      (phrase !== 'put in place' || normalizedTokens[i + 3] !== 'of') &&
+      tail.every((word, index) => word === normalizedTokens[i + index + 1])
+    ));
+    if (entry) {
+      const end = i + entry.tail.length + 1;
+      units.push({
+        id: `u${seq++}`,
+        surface: tokens.slice(i, end).join(' '),
+        normalized: entry.phrase,
+        unit_type: 'phrase',
+        pos: 'phr.',
+        meaning: entry.meaning,
+      });
+      i = end;
+      continue;
     }
 
-    if (!matched) {
+    const tail = putInPlace ? undefined : findPutInPlaceTail(normalizedTokens, i);
+    if (tail !== undefined) {
+      putInPlace = { tail, group: `local_${seq}` };
       units.push({
         id: `u${seq++}`,
         surface: tokens[i],
-        normalized: tokens[i].toLowerCase(),
+        normalized: 'put ... in place',
+        unit_type: 'phrase',
+        pos: 'phr.',
+        meaning: putInPlaceMeaning,
+        group_id: putInPlace.group,
+      });
+    } else {
+      units.push({
+        id: `u${seq++}`,
+        surface: tokens[i],
+        normalized: normalizedTokens[i],
         unit_type: 'word',
         pos: '',
         meaning: '',
       });
-      i++;
     }
+    i++;
   }
 
+  return units;
+}
+
+export async function fallbackParseSentence(sentence: string): Promise<SemanticUnit[]> {
+  const units = parseLocalSentence(sentence);
   // Enrich missing word meanings via lightweight web dictionary in parallel
   await Promise.all(
     units.map(async (u) => {

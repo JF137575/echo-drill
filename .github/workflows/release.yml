@@ -56,6 +56,8 @@ jobs:
             script: npm run pack:win
 
     runs-on: ${{ matrix.os }}
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
     steps:
       - name: Checkout repository

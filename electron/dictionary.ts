@@ -14,6 +14,7 @@ interface YoudaoResponse {
 
 const CACHE_LIMIT = 800;
 const cache = new Map<string, DictionaryEntry>();
+const activeLookups = new Map<string, Promise<DictionaryLookupResult>>();
 
 function normalizeDictionaryWord(input: unknown): string | null {
   const word = typeof input === 'string' ? input.trim().replaceAll('’', "'").toLowerCase() : '';
@@ -27,6 +28,14 @@ export async function lookupDictionaryWord(input: unknown): Promise<DictionaryLo
   const cached = cache.get(word);
   if (cached) return cached;
 
+  const active = activeLookups.get(word);
+  if (active) return active;
+  const pending = fetchDictionaryEntry(word).finally(() => activeLookups.delete(word));
+  activeLookups.set(word, pending);
+  return pending;
+}
+
+async function fetchDictionaryEntry(word: string): Promise<DictionaryLookupResult> {
   try {
     const url = new URL('https://dict.youdao.com/jsonapi');
     url.searchParams.set('q', word);

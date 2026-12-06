@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppSettingsPatch, DictionaryAccent, DifficultyLevel, MaterialGenerateRequest, PromptKey, SubmitResultPayload, VoiceSelection } from './types';
+import { AppSettingsPatch, ContextSource, DictionaryAccent, DifficultyLevel, MaterialGenerateRequest, OfflineResource, PromptKey, SubmitResultPayload, VoiceSelection } from './types';
 
 const api = {
   window: {
@@ -22,8 +22,17 @@ const api = {
     resetPrompts: (key?: PromptKey) => ipcRenderer.invoke('settings:resetPrompts', key),
   },
   dictionary: {
-    lookup: (word: string) => ipcRenderer.invoke('dictionary:lookup', word),
+    lookup: (word: string, online?: boolean) => ipcRenderer.invoke('dictionary:lookup', word, online),
     pronounce: (word: string, accent: DictionaryAccent) => ipcRenderer.invoke('dictionary:pronounce', word, accent),
+  },
+  offline: {
+    status: () => ipcRenderer.invoke('offline:status'),
+    install: (resource: OfflineResource) => ipcRenderer.invoke('offline:install', resource),
+    uninstall: (resource: OfflineResource) => ipcRenderer.invoke('offline:uninstall', resource),
+    parseReading: (sentence: string) => ipcRenderer.invoke('offline:parseReading', sentence),
+    translate: (sentence: string) => ipcRenderer.invoke('offline:translate', sentence),
+    explainWord: (word: string, sentence: string, source: ContextSource) =>
+      ipcRenderer.invoke('offline:explainWord', word, sentence, source),
   },
   llm: {
     listOllamaModels: (baseUrl?: string) => ipcRenderer.invoke('llm:listOllamaModels', baseUrl),
@@ -40,6 +49,7 @@ const api = {
     listVoices: () => ipcRenderer.invoke('tts:listVoices'),
     kokoroStatus: () => ipcRenderer.invoke('tts:kokoroStatus'),
     installKokoro: () => ipcRenderer.invoke('tts:installKokoro'),
+    uninstallKokoro: () => ipcRenderer.invoke('tts:uninstallKokoro'),
     synthesize: (text: string, voice?: VoiceSelection) =>
       ipcRenderer.invoke('tts:synthesize', text, voice),
     previewVoice: (voice: VoiceSelection) => ipcRenderer.invoke('tts:previewVoice', voice),

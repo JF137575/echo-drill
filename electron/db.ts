@@ -59,6 +59,12 @@ export class LocalDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_weakness_accuracy ON weakness_bank(accuracy);
       CREATE INDEX IF NOT EXISTS idx_corpus_created ON corpus_memory(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS reading_context_cache (
+        cache_key TEXT PRIMARY KEY,
+        meaning TEXT NOT NULL,
+        saved_at INTEGER NOT NULL
+      );
     `);
 
     this.persist();
@@ -70,6 +76,24 @@ export class LocalDatabase {
     const tmpPath = `${this.dbPath}.tmp`;
     fs.writeFileSync(tmpPath, Buffer.from(data));
     fs.renameSync(tmpPath, this.dbPath);
+  }
+
+  getReadingContext(key: string): string | undefined {
+    const statement = this.db.prepare('SELECT meaning FROM reading_context_cache WHERE cache_key = ?');
+    try {
+      statement.bind([key]);
+      return statement.step() ? String(statement.getAsObject().meaning) : undefined;
+    } finally {
+      statement.free();
+    }
+  }
+
+  saveReadingContext(key: string, meaning: string): void {
+    this.db.run('INSERT OR REPLACE INTO reading_context_cache VALUES (?, ?, ?)', [key, meaning, Date.now()]);
+    this.db.run(`DELETE FROM reading_context_cache WHERE cache_key IN (
+      SELECT cache_key FROM reading_context_cache ORDER BY saved_at DESC LIMIT -1 OFFSET 1000
+    )`);
+    this.persist();
   }
 
   listWeaknesses(): WeaknessItem[] {

@@ -3,6 +3,7 @@ import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check
 import { DEFAULT_ZOOM_PERCENT, DISPLAY_ZOOM_OPTIONS } from '../../electron/displayZoom';
 import {
   AppSettings,
+  AppSettingsPatch,
   KeyBindings,
   KokoroInstallSettings,
   KokoroStatus,
@@ -13,6 +14,7 @@ import {
 import { formatKeyCode, recordKeyBindingFromEvent } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { KokoroGpuNotice, KokoroInstallOptions } from './KokoroInstallOptions';
+import { ExperimentalSettings } from './ExperimentalSettings';
 import { VoiceControls } from './VoiceControls';
 
 export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio' | 'display' | 'experimental';
@@ -22,7 +24,8 @@ interface SettingsModalProps {
   initialSection?: SettingsSection;
   onClose: () => void;
   settings: AppSettings;
-  onUpdate: (patch: Partial<AppSettings>) => Promise<void>;
+  onUpdate: (patch: AppSettingsPatch) => Promise<void>;
+  onSettingsChange: (settings: AppSettings) => void;
   onResetKeybindings: () => Promise<void>;
   onResetPrompts: (key?: PromptKey) => Promise<void>;
   onOllamaStatusChange?: (online: boolean) => void;
@@ -64,6 +67,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   settings,
   onUpdate,
+  onSettingsChange,
   onResetKeybindings,
   onResetPrompts,
   onOllamaStatusChange,
@@ -72,28 +76,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activePromptKey, setActivePromptKey] = useState<PromptKey>('readingGenerate');
   const [promptDraft, setPromptDraft] = useState<string>(settings.prompts.readingGenerate);
   const [promptSaved, setPromptSaved] = useState(false);
-  const [dictionarySaving, setDictionarySaving] = useState(false);
-  const [dictionarySaveError, setDictionarySaveError] = useState(false);
   const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus | null>(null);
   const [showKokoroReinstall, setShowKokoroReinstall] = useState(false);
-  const kokoroInstallPendingRef = useRef(false);
+  const kokoroOperationPendingRef = useRef(false);
+  const [kokoroRemoveError, setKokoroRemoveError] = useState(false);
   const tts = settings.tts;
   const pendingTtsUpdates = useRef(0);
   const latestTts = useRef(tts);
-  const dictionaryEnabled = settings.experimental.dictionaryLookup;
-
-  const toggleDictionary = async () => {
-    setDictionarySaving(true);
-    setDictionarySaveError(false);
-    try {
-      await onUpdate({ experimental: { dictionaryLookup: !dictionaryEnabled } });
-    } catch {
-      setDictionarySaveError(true);
-    } finally {
-      setDictionarySaving(false);
-    }
-  };
-
   useEffect(() => {
     if (pendingTtsUpdates.current === 0) latestTts.current = tts;
   }, [tts]);
@@ -114,8 +103,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const installKokoro = async (kokoroInstall: KokoroInstallSettings, proxyUrl: string) => {
-    if (kokoroInstallPendingRef.current) return;
-    kokoroInstallPendingRef.current = true;
+    if (kokoroOperationPendingRef.current) return;
+    kokoroOperationPendingRef.current = true;
+    setKokoroRemoveError(false);
     setKokoroStatus({ state: 'installing', progress: 0, stage: '准备安装…' });
     try {
       await updateTts((current) => ({ ...current, kokoroInstall, proxyUrl }));
@@ -125,7 +115,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch {
       setKokoroStatus({ state: 'error', message: '安装请求失败，请重试。' });
     } finally {
-      kokoroInstallPendingRef.current = false;
+      kokoroOperationPendingRef.current = false;
+    }
+  };
+
+  const uninstallKokoro = async () => {
+    if (kokoroOperationPendingRef.current) return;
+    kokoroOperationPendingRef.current = true;
+    setKokoroRemoveError(false);
+    setKokoroStatus({ state: 'uninstalling' });
+    try {
+      const result = await window.echoAPI.tts.uninstallKokoro();
+      onSettingsChange(result.settings);
+      setKokoroStatus(result.status);
+      setShowKokoroReinstall(false);
+    } catch {
+      setKokoroRemoveError(true);
+      void window.echoAPI.settings.get().then(onSettingsChange, () => undefined);
+    } finally {
+      kokoroOperationPendingRef.current = false;
     }
   };
 
@@ -135,8 +143,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ? kokoroStatus.gpuFallback : undefined;
   const kokoroLabel = kokoroStatus?.state === 'ready'
     ? `Kokoro · ${kokoroStatus.device === 'cuda' ? 'NVIDIA GPU' : 'CPU'}`
-    : ({ not_installed: 'Kokoro 未安装', installing: '正在安装 Kokoro…', installed: 'Kokoro 已安装',
+    : ({ not_installed: 'Kokoro 未安装', partial: 'Kokoro 安装未完成', installing: '正在安装 Kokoro…',
+      uninstalling: '正在卸载 Kokoro…', installed: 'Kokoro 已安装',
       starting: '正在启动 Kokoro…', error: 'Kokoro 不可用' }[kokoroStatus?.state ?? 'not_installed']);
+  const kokoroRemovable = kokoroInstalled || kokoroStatus?.state === 'partial' ||
+    (kokoroStatus?.state === 'error' && kokoroStatus.hasFiles);
   const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
   const [checkingOllama, setCheckingOllama] = useState(false);
@@ -198,10 +209,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open || section !== 'audio') return;
     let active = true;
     const refresh = async () => {
-      const installPending = kokoroInstallPendingRef.current;
+      const pending = kokoroOperationPendingRef.current;
       const status = await window.echoAPI.tts.kokoroStatus();
-      if (active && installPending === kokoroInstallPendingRef.current &&
-          (!installPending || status.state === 'installing')) setKokoroStatus(status);
+      if (active && pending === kokoroOperationPendingRef.current &&
+          (!pending || status.state === 'installing' || status.state === 'uninstalling')) setKokoroStatus(status);
     };
     void refresh();
     const timer = setInterval(() => void refresh(), 400);
@@ -731,29 +742,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {section === 'experimental' && (
-            <div className="rounded-lg border border-white/[0.07] bg-[#0D0E11] p-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h4 id="dictionary-setting" className="text-[13px] font-medium text-zinc-200">字幕与强化库查词</h4>
-                  <p id="dictionary-setting-help" className="mt-1 text-xs leading-relaxed text-zinc-400">
-                    点击实战实时字幕或强化库中的单词，在线查询有道词典。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={dictionaryEnabled}
-                  aria-labelledby="dictionary-setting"
-                  aria-describedby="dictionary-setting-help"
-                  disabled={dictionarySaving}
-                  onClick={() => void toggleDictionary()}
-                  className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full border transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:cursor-wait ${dictionaryEnabled ? 'border-emerald-500/40 bg-emerald-500/25' : 'border-white/[0.1] bg-white/[0.06]'}`}
-                >
-                  <span className={`absolute left-0.5 top-0.5 size-3.5 rounded-full transition-transform ${dictionaryEnabled ? 'translate-x-4 bg-emerald-300' : 'bg-zinc-500'}`} />
-                </button>
-              </div>
-              {dictionarySaveError && <p role="alert" className="mt-3 text-xs text-amber-300">查词设置未能保存，请重试。</p>}
-            </div>
+            <ExperimentalSettings
+              settings={settings.experimental}
+              onUpdate={onUpdate}
+              onRemove={async (resource) => {
+                try {
+                  const result = await window.echoAPI.offline.uninstall(resource);
+                  onSettingsChange(result.settings);
+                  return result.status;
+                } catch (error) {
+                  void window.echoAPI.settings.get().then(onSettingsChange, () => undefined);
+                  throw error;
+                }
+              }}
+            />
           )}
 
           {section === 'audio' && (
@@ -764,19 +766,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="border-t border-white/[0.06] pt-2">
                   <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-zinc-400">
                     <span role="status">{kokoroStatus ? kokoroLabel : '正在检查 Kokoro…'}</span>
-                    {gpuFallback && gpuFallback.reason !== 'unsupported_gpu' && gpuFallback.reason !== 'unsupported_platform' && (
-                      <button
-                        type="button"
-                        aria-expanded={showKokoroReinstall}
-                        onClick={() => setShowKokoroReinstall((show) => !show)}
-                        className="shrink-0 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] px-2.5 py-1 text-[12px] text-zinc-200 transition-colors cursor-pointer"
-                      >
-                        {showKokoroReinstall ? '收起安装选项' : '重新安装选项'}
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {gpuFallback && gpuFallback.reason !== 'unsupported_gpu' && gpuFallback.reason !== 'unsupported_platform' && (
+                        <button
+                          type="button"
+                          aria-expanded={showKokoroReinstall}
+                          onClick={() => setShowKokoroReinstall((show) => !show)}
+                          className="shrink-0 rounded-md bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] px-2.5 py-1 text-[12px] text-zinc-200 transition-colors cursor-pointer"
+                        >
+                          {showKokoroReinstall ? '收起安装选项' : '重新安装选项'}
+                        </button>
+                      )}
+                      {kokoroRemovable && (
+                        <button
+                          type="button"
+                          onClick={() => void uninstallKokoro()}
+                          className="shrink-0 cursor-pointer rounded-md border border-white/[0.08] px-2.5 py-1 text-xs text-zinc-400 hover:border-rose-400/30 hover:text-rose-300"
+                        >
+                          卸载 Kokoro
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {gpuFallback && <KokoroGpuNotice fallback={gpuFallback} />}
-                  {kokoroStatus && (!kokoroInstalled || showKokoroReinstall) && (
+                  {kokoroStatus && kokoroStatus.state !== 'uninstalling' && (!kokoroInstalled || showKokoroReinstall) && (
                     <KokoroInstallOptions
                       settings={tts.kokoroInstall}
                       proxyUrl={tts.proxyUrl}
@@ -820,6 +833,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {kokoroStatus.message}
                     </p>
                   )}
+                  {kokoroRemoveError && <p role="alert" className="mt-2 text-xs text-amber-300">Kokoro 卸载失败，请重试。</p>}
                 </div>
 
                 <div>

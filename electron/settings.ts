@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
 import { DEFAULT_PROMPTS } from './llm/prompts';
-import { AppSettings, AppSettingsPatch, DIFFICULTY_LEVELS, DifficultyPreferences, PromptKey } from './types';
+import { AppSettings, AppSettingsPatch, DIFFICULTY_LEVELS, DifficultyPreferences, ExperimentalSettings, PromptKey } from './types';
 import { type VoiceSettings } from './tts/voiceSettings';
 import { DEFAULT_ZOOM_PERCENT, normalizeZoomPercent } from './displayZoom';
 
@@ -76,8 +76,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   display: { zoomPercent: DEFAULT_ZOOM_PERCENT },
   difficulties: { reading: 'b1_b2', exam: 'b1_b2', synthesis: 'adaptive' },
-  experimental: { dictionaryLookup: false },
+  experimental: { dictionaryLookup: false, dictionaryFallback: true, offlineDictionary: false, localReading: false, offlineTranslation: false },
 };
+
+function normalizeExperimental(settings: ExperimentalSettings): ExperimentalSettings {
+  return {
+    dictionaryLookup: settings.dictionaryLookup === true,
+    dictionaryFallback: settings.dictionaryFallback !== false,
+    offlineDictionary: settings.offlineDictionary === true,
+    localReading: settings.localReading === true,
+    offlineTranslation: settings.offlineTranslation === true,
+  };
+}
 
 function normalizeDifficulties(difficulties: DifficultyPreferences): DifficultyPreferences {
   const defaults = DEFAULT_SETTINGS.difficulties;
@@ -127,7 +137,7 @@ export class SettingsStore {
         const merged = deepMerge(DEFAULT_SETTINGS, parsed);
         merged.display = { zoomPercent: normalizeZoomPercent(merged.display.zoomPercent) };
         merged.difficulties = normalizeDifficulties(merged.difficulties);
-        merged.experimental = { dictionaryLookup: merged.experimental.dictionaryLookup === true };
+        merged.experimental = normalizeExperimental(merged.experimental);
         let needsSave = false;
         const extraFlags: Record<string, unknown> = {};
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
@@ -192,7 +202,7 @@ export class SettingsStore {
       updated.display.zoomPercent = normalizeZoomPercent(updated.display.zoomPercent);
     }
     if (patch.experimental) {
-      updated.experimental = { dictionaryLookup: updated.experimental.dictionaryLookup === true };
+      updated.experimental = normalizeExperimental(updated.experimental);
     }
     try {
       const tmp = `${this.filePath}.tmp`;

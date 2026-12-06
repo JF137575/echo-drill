@@ -1,6 +1,7 @@
 declare module 'sql.js' {
   export interface Statement {
     bind(params?: any[]): boolean;
+    run(params?: any[]): void;
     step(): boolean;
     getAsObject(): Record<string, any>;
     free(): boolean;

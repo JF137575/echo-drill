@@ -78,6 +78,14 @@ npm start
 
 `npm start` 会自动编译 Electron 主进程与 Vite 渲染层并启动桌面应用。
 
+### 实验性离线功能
+
+在「设置 → 实验性功能」中可单独开启本地读句解析，并按需安装 ECDICT 英汉词库和 OPUS-MT 英译中模型。离线词库用于读句、字幕和强化库。本地读句默认使用规则切词，揭示原句后可核对候选义、翻译整句，或主动调用已配置的本机 Ollama 确认语境义。语音仍使用当前配置的音色。
+
+离线词库未命中时会自动向有道查询单词，可在同一栏目关闭。该栏目显示资源下载进度，并提供离线词库、翻译模型的卸载入口。「语音与音效」中可卸载 Kokoro。
+
+词库来自 [ECDICT](https://github.com/skywind3000/ECDICT)，翻译使用 [OPUS-MT 的量化 ONNX 版本](https://huggingface.co/Xenova/opus-mt-en-zh)。Linux 手动安装依赖时，可用 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install` 只安装应用所需的 CPU 运行时。
+
 ### 快捷启动脚本
 
 - **Linux**：

@@ -8,14 +8,20 @@ import { formatExamTranscriptWithLLM } from './llm/examFormatter';
 import { generateExamQuestionsWithLLM, generateMaterialWithLLM } from './llm/generator';
 import { parseSentenceWithLLM } from './llm/parser';
 import { listOllamaModels } from './llm/provider';
+import { OfflineDictionary } from './offline/dictionary';
+import { explainReadingWord, parseReadingLocally } from './offline/reading';
+import { OfflineTranslation } from './offline/translation';
 import { SynthesisEngine } from './llm/synthesizer';
 import { SettingsStore } from './settings';
 import { TTSManager } from './tts/ttsManager';
 import { getVoiceForSpeaker, isVoiceEnabled, type VoiceSelection } from './tts/voiceSettings';
 import {
   AppSettingsPatch,
+  ContextSource,
+  DictionaryLookupResult,
   DifficultyLevel,
   MaterialGenerateRequest,
+  OfflineResource,
   PromptKey,
   SubmitResultPayload,
   SynthesisSessionConfig,
@@ -96,6 +102,8 @@ let db: LocalDatabase;
 let settingsStore: SettingsStore;
 let ttsManager: TTSManager;
 let synthesisEngine: SynthesisEngine;
+let offlineDictionary: OfflineDictionary;
+let offlineTranslation: OfflineTranslation;
 const appIconPath = path.join(__dirname, '..', process.env.VITE_DEV_SERVER_URL ? 'public' : 'dist', 'echo-drill.png');
 
 async function createWindow() {
@@ -195,16 +203,79 @@ function registerIpcHandlers() {
     return settingsStore.resetPrompts(key);
   });
 
-  ipcMain.handle('dictionary:lookup', (_e, word: unknown) =>
-    settingsStore.get().experimental.dictionaryLookup === true
-      ? lookupDictionaryWord(word)
-      : { status: 'disabled' }
-  );
+  ipcMain.handle('dictionary:lookup', async (_e, word: unknown, online?: boolean): Promise<DictionaryLookupResult> => {
+    const { experimental } = settingsStore.get();
+    if (experimental.offlineDictionary && online !== true) {
+      if (typeof word !== 'string') return { status: 'invalid' };
+      let failure: DictionaryLookupResult = { status: 'unavailable' };
+      try {
+        if (offlineDictionary.status() === 'ready') {
+          const entry = await offlineDictionary.lookup(word);
+          if (entry?.meanings.length) {
+            return { status: 'found', source: 'offline', word: entry.lemma, uk: entry.phonetic, us: '', meanings: entry.meanings };
+          }
+          failure = { status: 'not_found' };
+        }
+      } catch {
+        // A damaged local dictionary can use the same online fallback as a miss.
+      }
+      return experimental.dictionaryFallback ? lookupDictionaryWord(word) : failure;
+    }
+    return experimental.dictionaryLookup ? lookupDictionaryWord(word) : { status: 'disabled' };
+  });
   ipcMain.handle('dictionary:pronounce', (_e, word: unknown, accent: unknown) =>
     settingsStore.get().experimental.dictionaryLookup === true
       ? getDictionaryPronunciation(word, accent)
       : null
   );
+
+  const offlineStatus = () => ({
+    dictionary: offlineDictionary.status(),
+    translation: offlineTranslation.status(),
+    progress: {
+      dictionary: offlineDictionary.downloadProgress,
+      translation: offlineTranslation.downloadProgress,
+    },
+  });
+  ipcMain.handle('offline:status', offlineStatus);
+  ipcMain.handle('offline:install', async (_e, resource: OfflineResource) => {
+    if (resource === 'dictionary') await offlineDictionary.install();
+    else if (resource === 'translation') await offlineTranslation.install();
+    else throw new Error('未知的离线资源。');
+    return offlineStatus();
+  });
+  ipcMain.handle('offline:uninstall', async (_e, resource: OfflineResource) => {
+    if (resource !== 'dictionary' && resource !== 'translation') throw new Error('未知的离线资源。');
+    const asset = resource === 'dictionary' ? offlineDictionary : offlineTranslation;
+    if (asset.status() === 'installing') throw new Error('请等待安装完成。');
+    const experimental = resource === 'dictionary' ? { offlineDictionary: false } : { offlineTranslation: false };
+    const settings = settingsStore.update({ experimental });
+    await asset.uninstall();
+    return { status: offlineStatus(), settings };
+  });
+  ipcMain.handle('offline:parseReading', async (_e, sentence: unknown) => {
+    if (typeof sentence !== 'string') return [];
+    const { experimental } = settingsStore.get();
+    return parseReadingLocally(sentence, experimental.offlineDictionary ? offlineDictionary : undefined);
+  });
+  ipcMain.handle('offline:translate', async (_e, sentence: unknown) => {
+    if (!settingsStore.get().experimental.offlineTranslation) throw new Error('请先启用离线翻译。');
+    if (typeof sentence !== 'string' || !sentence.trim() || sentence.length > 1500) {
+      throw new Error('请选择一条不超过 1500 字符的英文句子。');
+    }
+    return offlineTranslation.translate(sentence.trim());
+  });
+  ipcMain.handle('offline:explainWord', async (_e, word: unknown, sentence: unknown, source: ContextSource) => {
+    const settings = settingsStore.get();
+    if (!settings.experimental.localReading) throw new Error('请先启用本地读句解析。');
+    if (typeof word !== 'string' || !word.trim() || word.length > 80 ||
+        typeof sentence !== 'string' || !sentence.trim() || sentence.length > 4000 ||
+        (source !== 'ollama' && source !== 'cloud')) {
+      throw new Error('语境解释的输入无效。');
+    }
+    return explainReadingWord({ word, sentence, source }, settings, db,
+      settings.experimental.offlineDictionary ? offlineDictionary : undefined);
+  });
 
   // Ollama discovery & lifecycle controls
   ipcMain.handle('llm:listOllamaModels', async (_e, baseUrl?: string) => {
@@ -253,6 +324,19 @@ function registerIpcHandlers() {
     const { tts } = settingsStore.get();
     return ttsManager.kokoro.install(tts.kokoroInstall, tts.proxyUrl);
   });
+  ipcMain.handle('tts:uninstallKokoro', async () => {
+    if (ttsManager.kokoro.status(false).state === 'installing') throw new Error('请等待 Kokoro 安装完成。');
+    const { tts } = settingsStore.get();
+    settingsStore.update({
+      tts: { ...tts, enabledProviders: tts.enabledProviders.filter((provider) => provider !== 'kokoro') },
+    });
+    try {
+      await ttsManager.uninstallKokoro();
+    } finally {
+      synthesisEngine.clearQueue();
+    }
+    return { status: ttsManager.kokoro.status(false), settings: settingsStore.get() };
+  });
   ipcMain.handle('tts:synthesize', (_e, text: string, voice?: VoiceSelection) => {
     const { tts } = settingsStore.get();
     const selected = voice ?? getVoiceForSpeaker(tts);
@@ -300,6 +384,9 @@ function registerIpcHandlers() {
 app.whenReady().then(async () => {
   app.dock?.setIcon(appIconPath);
   settingsStore = new SettingsStore();
+  const offlineDirectory = path.join(app.getPath('userData'), 'offline');
+  offlineDictionary = new OfflineDictionary(offlineDirectory);
+  offlineTranslation = new OfflineTranslation(path.join(offlineDirectory, 'models'));
   const s = settingsStore.get();
   if (s.llm.provider === 'ollama') {
     await startOllamaService(s.llm.ollamaBaseUrl);
