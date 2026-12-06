@@ -297,6 +297,19 @@ export function App() {
     setReadingIndex(readingQueue.length - 1);
   }, [readingQueue.length]);
 
+  // Disable native Tab focus-cycling across the entire app so Tab never jumps focus between buttons
+  // (Tab is reserved for replay playback; do not stopPropagation so replay/recorder listeners still receive it).
+  useEffect(() => {
+    const onGlobalTabKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Tab' || e.key === 'Tab') {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onGlobalTabKeyDown, true);
+    return () => window.removeEventListener('keydown', onGlobalTabKeyDown, true);
+  }, []);
+
   // Allow pressing rewind key (default R) on Reading Mode finished screen to return to the last sentence
   useEffect(() => {
     if (!settings || mode !== 'reading' || !readingFinished || bankOpen || settingsOpen) return;

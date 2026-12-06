@@ -1,6 +1,6 @@
 {
   "name": "echo-drill",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Minimalist deep-dark English listening & phrase drill studio",
   "main": "dist-electron/main.js",
   "scripts": {
