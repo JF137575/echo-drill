@@ -304,6 +304,15 @@ export function App() {
       if (e.code === 'Tab' || e.key === 'Tab') {
         if (e.altKey || e.ctrlKey || e.metaKey) return;
         e.preventDefault();
+        const active = document.activeElement as HTMLElement | null;
+        if (
+          active &&
+          active !== document.body &&
+          !active.isContentEditable &&
+          !active.matches('input, textarea, select')
+        ) {
+          active.blur();
+        }
       }
     };
     window.addEventListener('keydown', onGlobalTabKeyDown, true);

@@ -9,6 +9,11 @@
     box-sizing: border-box;
   }
 
+  *:focus,
+  *:focus-visible {
+    outline: none;
+  }
+
   .titlebar-drag {
     -webkit-app-region: drag;
   }
