@@ -11,14 +11,30 @@ import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
 
 const DIFFICULTY_DESC: Record<MaterialGenerateRequest['difficulty'], string> = {
+  a1:
+    'CEFR A1 (Beginner: strictly top-500 basic words, single simple clause in present/past simple, ZERO idioms or subordinate clauses, 5–8 words/sentence, literal direct questions)',
   a1_a2:
-    'CEFR A1–A2 (Grade 10 foundation / junior-to-senior high transition: core high-frequency vocabulary, direct sentences, 8–12 words per sentence)',
+    'CEFR A1–A2 (Elementary foundation: top-1000 high-frequency words, simple direct sentences with at most one basic and/but/because clause, no tricky distractors, 7–11 words/sentence)',
+  a2:
+    'CEFR A2 (Upper-elementary: ~1500-word range, everyday routines and simple plans, basic time/place connectors like when/before/so, light obvious distractors, 9–13 words/sentence)',
+  a2_b1:
+    'CEFR A2–B1 (Pre-intermediate bridge: ~2200-word range, familiar school/daily exchanges, simple phrasal verbs, occasional time/price/plan change distractors, 10–15 words/sentence)',
   b1:
-    'CEFR B1 (Standard Senior High School curriculum / 3500-word core range: everyday & campus phrasing, common phrasal verbs, clear time/number/place details, 10–16 words)',
+    'CEFR B1 (Intermediate / Standard High School ~3500-word range: everyday & campus phrasing, common phrasal verbs, clear time/number/place details and one straightforward distractor, 11–16 words/sentence)',
   b1_b2:
-    'CEFR B1–B2 (Chinese Gaokao exam standard: natural spoken rhythm, realistic plan changes / distractors, paraphrasing, phrasal verbs, 12–18 words)',
+    'CEFR B1–B2 (Chinese Gaokao standard: ~4000-word range, natural spoken rhythm, realistic plan changes, paraphrased answers, phrasal verbs, 12–18 words/sentence)',
   b2:
-    'CEFR B2 (Gaokao advanced / top-tier sprint: longer turns & monologues like Text 8–10, implicit speaker attitude, secondary word meanings, richer clauses, 14–22 words)',
+    'CEFR B2 (Upper-intermediate / Gaokao advanced: ~5500-word range, implicit speaker attitude, secondary word meanings, conditionals/participles/passive clauses, multi-step distractors, 14–22 words/sentence)',
+  b2_c1:
+    'CEFR B2–C1 (Pre-advanced / CET-6 & IELTS 6.5–7.0: ~7000-word range, faster natural pacing, hedging, idiomatic collocations, nuanced speaker stance and inference questions, 15–24 words/sentence)',
+  c1:
+    'CEFR C1 (Advanced / IELTS 7.5–8.0 & TOEFL: 8500+ word range, abstract/academic/workplace topics, inversion/concessive/cleft clauses, understated irony, subtle paraphrased distractors, 17–26 words/sentence)',
+  c1_c2:
+    'CEFR C1–C2 (Near-native proficiency: 10000+ word range, dense information flow, rapid topic pivots, sophisticated lexical nuance, implicit pragmatic subtext, 18–28 words/sentence)',
+  c2:
+    'CEFR C2 (Mastery: 12000+ word range, unadapted educated native discourse, complex nested clauses, rhetorical understatement, cultural/academic nuance, razor-sharp inference questions, 20–30 words/sentence)',
+  nether:
+    'NETHER (Extreme Native Hell Mode — maximum difficulty: unrestricted native vocabulary, rapid unsimplified speech patterns, dense colloquialisms/slang/cultural idioms, nested multi-clause modifiers, litotes/double-negatives/sarcasm, domain-specific jargon, and ultra-subtle distractors, 22–34+ words/sentence)',
 };
 
 const STYLE_DESC: Record<MaterialGenerateRequest['style'], string> = {
@@ -324,8 +340,10 @@ export async function generateMaterialWithLLM(
     topic
       ? `Topic / Scenario focus: ${topic}`
       : req.mode === 'exam'
-      ? 'Scenario Diversity: Every section MUST cover a completely different realistic Gaokao/high-school scenario (e.g. daily plans, campus life, travel/transport, shopping/dining, booking/services, health/lifestyle, arts/culture, science/nature). Do NOT repeat the same topic across sections.'
-      : 'Scenario Diversity: Vary everyday & senior-high listening scenarios naturally across lines (campus, daily life, travel, shopping, health, culture).',
+      ? ['b2_c1', 'c1', 'c1_c2', 'c2', 'nether'].includes(req.difficulty)
+        ? 'Scenario Diversity: Every section MUST cover a distinct, mature scenario fitting the advanced tier (e.g. workplace negotiation, academic seminar, podcast interview, policy/tech debate, legal/financial briefing, cultural critique). Do NOT repeat topics.'
+        : 'Scenario Diversity: Every section MUST cover a completely different realistic everyday/campus scenario (e.g. daily plans, campus life, travel/transport, shopping/dining, booking/services, health/lifestyle, arts/culture, science/nature). Do NOT repeat topics.'
+      : 'Scenario Diversity: Vary scenarios naturally across lines to match the requested difficulty tier.',
     `Difficulty: ${DIFFICULTY_DESC[req.difficulty]}`,
     `Style: ${STYLE_DESC[req.style]}`,
     req.mode === 'reading'

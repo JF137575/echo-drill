@@ -17,10 +17,10 @@ import {
   ListChecks,
   Subtitles,
 } from 'lucide-react';
-import { ExamQuestion, KeyBindings, TTSSettings } from '../types';
+import { ExamQuestion, KeyBindings, RandomVoiceConfig, TTSSettings, TTSVoiceOption } from '../types';
 import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
-import { getVoiceForSpeaker } from '../utils/tts';
+import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
 import { ExamQuizStage } from './ExamQuizStage';
 import { ExamQuestionEditor } from './ExamQuestionEditor';
@@ -32,6 +32,7 @@ export type SpeakerRole = 'W' | 'M' | 'default';
 
 export interface ExamLine {
   id: string;
+  sectionIndex: number;
   speaker: SpeakerRole;
   spokenText: string;
   rawLine: string;
@@ -59,6 +60,7 @@ interface ExamModeProps {
   weaknessCount: number;
   resetSignal?: number;
   onOpenPromptSettings: () => void;
+  onRandomVoiceChange?: (config: RandomVoiceConfig) => void;
 }
 
 const SAMPLE_EXAM_TEXT = [
@@ -144,6 +146,7 @@ export function parseExamScript(raw: string): ExamSection[] {
     if (!spokenText) continue;
     currentLines.push({
       id: `ex_${seq++}`,
+      sectionIndex: sections.length,
       speaker,
       spokenText,
       rawLine: trimmed,
@@ -165,6 +168,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   weaknessCount,
   resetSignal = 0,
   onOpenPromptSettings,
+  onRandomVoiceChange,
 }) => {
   const [rawText, setRawText] = useState('');
   const [questionText, setQuestionText] = useState('');
@@ -174,6 +178,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [previewLineId, setPreviewLineId] = useState<string | null>(null);
   const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [scriptCopied, setScriptCopied] = useState(false);
   const [sections, setSections] = useState<ExamSection[] | null>(null);
   const [sectionIdx, setSectionIdx] = useState(0);
   const [lineIdx, setLineIdx] = useState(0);
@@ -184,9 +189,40 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const [countdownLabel, setCountdownLabel] = useState<string>('');
   const [countdownProgress, setCountdownProgress] = useState<number | null>(null);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+  const [voiceCatalog, setVoiceCatalog] = useState<TTSVoiceOption[]>([]);
+  const [randomVoiceEnabled, setRandomVoiceEnabled] = useState<boolean>(
+    ttsSettings.examRandomVoice?.enabled ?? false
+  );
+  const [voicePool, setVoicePool] = useState<string[]>(ttsSettings.examRandomVoice?.voicePool ?? []);
   const playbackShortcut = formatPlaybackShortcut(keybindings.playPause);
   const rewindShortcut = formatKeyCode(keybindings.rewind);
   const hasExamVoice = Boolean(getVoiceForSpeaker(ttsSettings));
+
+  const voices = useMemo(
+    () => voiceCatalog.filter((v) => isVoiceEnabled(ttsSettings, v)),
+    [voiceCatalog, ttsSettings]
+  );
+  const selectedPool = useMemo(
+    () => voicePool.filter((key) => voices.some((v) => voiceKey(v) === key)),
+    [voicePool, voices]
+  );
+  const activePool = useMemo(
+    () => (selectedPool.length > 0 ? selectedPool : voices.slice(0, 3).map(voiceKey)),
+    [selectedPool, voices]
+  );
+
+  useEffect(() => {
+    let active = true;
+    void window.echoAPI.tts
+      .listVoices()
+      .then((list) => {
+        if (active) setVoiceCatalog(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // AI Format Converter mini-tool state
   const [formatterOpen, setFormatterOpen] = useState(false);
@@ -209,6 +245,9 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const activeSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const previewSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const sectionVoiceMapRef = useRef<Map<number, Partial<Record<SpeakerRole, { provider: TTSVoiceOption['provider']; id: string }>>>>(new Map());
+  const randomVoiceEnabledRef = useRef(randomVoiceEnabled);
+  randomVoiceEnabledRef.current = randomVoiceEnabled;
   const phaseRef = useRef<ExamPhase>('ready');
   const sectionIdxRef = useRef(0);
   const lineIdxRef = useRef(0);
@@ -221,10 +260,93 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   isPausedRef.current = isPaused;
   ttsSettingsRef.current = ttsSettings;
 
+  const assignSectionVoices = useCallback(
+    (targetSections: ExamSection[]) => {
+      const nextMap = new Map<number, Partial<Record<SpeakerRole, { provider: TTSVoiceOption['provider']; id: string }>>>();
+      if (!randomVoiceEnabled || activePool.length === 0) {
+        sectionVoiceMapRef.current = nextMap;
+        return;
+      }
+
+      const poolSet = new Set(activePool);
+      const poolVoices = voices.filter((v) => poolSet.has(voiceKey(v)));
+      if (poolVoices.length === 0) {
+        sectionVoiceMapRef.current = nextMap;
+        return;
+      }
+
+      const femalePool = poolVoices.filter((v) => v.gender === 'Female');
+      const malePool = poolVoices.filter((v) => v.gender === 'Male');
+      const pickRandom = (candidates: TTSVoiceOption[], avoidKey?: string): TTSVoiceOption => {
+        const filtered =
+          avoidKey && candidates.length > 1
+            ? candidates.filter((c) => voiceKey(c) !== avoidKey)
+            : candidates;
+        return filtered[Math.floor(Math.random() * filtered.length)];
+      };
+
+      let prevW: string | undefined;
+      let prevM: string | undefined;
+      let prevDefault: string | undefined;
+
+      for (const sec of targetSections) {
+        const wCand = femalePool.length > 0 ? femalePool : poolVoices;
+        const wPick = pickRandom(wCand, prevW);
+        prevW = voiceKey(wPick);
+
+        const mCand = malePool.length > 0 ? malePool : poolVoices;
+        const mPick = pickRandom(mCand, prevM);
+        prevM = voiceKey(mPick);
+
+        const dPick = pickRandom(poolVoices, prevDefault);
+        prevDefault = voiceKey(dPick);
+
+        nextMap.set(sec.index, {
+          W: { provider: wPick.provider, id: wPick.id },
+          M: { provider: mPick.provider, id: mPick.id },
+          default: { provider: dPick.provider, id: dPick.id },
+        });
+      }
+
+      sectionVoiceMapRef.current = nextMap;
+    },
+    [randomVoiceEnabled, activePool, voices]
+  );
+
+  const toggleExamPoolVoice = (key: string) => {
+    let nextPool = activePool;
+    if (activePool.includes(key)) {
+      if (activePool.length > 1) {
+        nextPool = activePool.filter((v) => v !== key);
+      } else {
+        return;
+      }
+    } else {
+      nextPool = [...activePool, key];
+    }
+    setVoicePool(nextPool);
+    onRandomVoiceChange?.({ enabled: randomVoiceEnabled, voicePool: nextPool });
+  };
+
+  const handleToggleExamRandomVoice = () => {
+    const nextEnabled = !randomVoiceEnabled;
+    setRandomVoiceEnabled(nextEnabled);
+    onRandomVoiceChange?.({ enabled: nextEnabled, voicePool: activePool });
+  };
+
+  const handleSelectAllExamVoices = () => {
+    const nextPool = voices.map(voiceKey);
+    setVoicePool(nextPool);
+    onRandomVoiceChange?.({ enabled: randomVoiceEnabled, voicePool: nextPool });
+  };
+
   const fetchAudioForLine = useCallback(
     async (line: ExamLine): Promise<string | undefined> => {
       const settings = ttsSettingsRef.current;
-      const voice = getVoiceForSpeaker(settings, line.speaker);
+      const sectionAssigned = randomVoiceEnabledRef.current
+        ? sectionVoiceMapRef.current.get(line.sectionIndex)?.[line.speaker]
+        : undefined;
+      const voice = sectionAssigned ?? getVoiceForSpeaker(settings, line.speaker);
       if (!voice) return undefined;
       const key = `${voice.provider}|${voice.id}|${settings.rate}|${line.spokenText}`;
       const cached = audioCacheRef.current.get(key);
@@ -834,6 +956,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
   const handleLoadScript = () => {
     if (previewParsed.length === 0 || questionDraft.error) return;
     abortPlayback();
+    assignSectionVoices(previewParsed);
     setQuestions(questionDraft.questions);
     setSections(previewParsed);
     setSectionIdx(0);
@@ -920,6 +1043,18 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     setQuestionGenError(null);
   };
 
+  const handleCopyScript = async () => {
+    if (!rawText.trim()) return;
+    try {
+      await navigator.clipboard.writeText(rawText);
+      setScriptCopied(true);
+      soundEngine.playSelect();
+      setTimeout(() => setScriptCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
   const generatorModal = (
     <MaterialGeneratorModal
       open={generatorOpen}
@@ -986,6 +1121,18 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             </div>
           </div>
 
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-zinc-200">材料</span>
+            <button
+              type="button"
+              onClick={() => void handleCopyScript()}
+              disabled={!rawText.trim() || generatingQuestions}
+              className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {scriptCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {scriptCopied ? '已复制' : '复制材料'}
+            </button>
+          </div>
           <textarea
             aria-label="听力原稿"
             disabled={generatingQuestions}
@@ -1008,6 +1155,92 @@ export const ExamMode: React.FC<ExamModeProps> = ({
             disabled={generatingQuestions}
             onChange={setQuestionText}
           />
+
+          {/* Per-section Random Speaker Pool */}
+          <div className="mt-3.5 rounded-lg border border-white/[0.07] bg-[#0D0E11] px-4 py-3 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div id="exam-random-voice-label" className="text-[12.5px] font-medium text-zinc-200">
+                  分段随机发言人
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  {voices.length === 0
+                    ? '请先在语音设置中启用音色'
+                    : randomVoiceEnabled
+                      ? `已选 ${activePool.length} 位发音人，同段对话保持一致，切换下一段时随机换人`
+                      : '关闭时固定使用语音设置中的默认 W / M 发音人'}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-labelledby="exam-random-voice-label"
+                aria-checked={randomVoiceEnabled}
+                disabled={voices.length === 0 || generatingQuestions}
+                onClick={handleToggleExamRandomVoice}
+                className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 disabled:opacity-50 ${
+                  randomVoiceEnabled ? 'bg-emerald-500' : 'bg-zinc-700'
+                }`}
+              >
+                <div
+                  className={`w-4.5 h-4.5 rounded-full bg-white transition-transform ${
+                    randomVoiceEnabled ? 'translate-x-4.5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {randomVoiceEnabled && voices.length > 0 && (
+              <div className="pt-2.5 border-t border-white/[0.06] space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                  <span>选择参与抽选的发音人（男女声将按 W/M 自动匹配）</span>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllExamVoices}
+                    className="text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  >
+                    全选
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-1">
+                  {voices.map((v) => {
+                    const key = voiceKey(v);
+                    const active = activePool.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => toggleExamPoolVoice(key)}
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-500/10 border-emerald-500/40 text-zinc-100'
+                            : 'bg-[#14161B] border-white/[0.07] text-zinc-400 hover:border-white/[0.14] hover:text-zinc-200'
+                        }`}
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="text-[11.5px] font-medium truncate">{v.label}</div>
+                          <div className="text-[10px] font-mono text-zinc-500">
+                            {TTS_PROVIDER_LABELS[v.provider]} · {v.accent} · {v.gender === 'Female' ? '女声' : '男声'}
+                          </div>
+                        </div>
+                        <span
+                          className={`w-3.5 h-3.5 rounded-[4px] flex items-center justify-center border shrink-0 ${
+                            active
+                              ? 'bg-emerald-500 border-emerald-400 text-[#07130E]'
+                              : 'border-white/[0.15]'
+                          }`}
+                        >
+                          {active && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="mt-4 flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-2 text-[12px] text-zinc-500 tabular-nums">

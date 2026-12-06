@@ -59,6 +59,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     proxyUrl: '',
     examThinkPauseSec: 3.5,
     examReactPauseSec: 1.2,
+    synthesisRandomVoice: { enabled: false, voicePool: [] },
+    examRandomVoice: { enabled: false, voicePool: [] },
   },
   keybindings: {
     playPause: 'Space',

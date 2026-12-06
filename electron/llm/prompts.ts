@@ -1,11 +1,11 @@
 import { PromptSettings } from '../types';
 
 export const DEFAULT_PROMPTS: PromptSettings = {
-  readingGenerate: `You are an experienced senior high school English listening coach (Chinese Gaokao / CEFR-aligned) writing authentic, natural spoken English sentences for auditory comprehension drills.
+  readingGenerate: `You are an experienced English listening coach writing authentic, natural spoken English sentences for auditory comprehension drills.
 
 RULES:
-1. Match the requested topic, CEFR & high-school exam difficulty level, style, and exact sentence count.
-2. Keep vocabulary grounded in high-school curriculum & Gaokao listening range (natural daily/campus/travel/shopping/health/culture English, common phrasal verbs, numbers/times/plans, and natural spoken transitions like "actually", "instead", "was supposed to", "ended up").
+1. STRICTLY calibrate vocabulary ceiling, grammatical complexity, idiomatic density, and sentence length to the requested Difficulty Profile (from beginner CEFR A1 up to C2 and extreme native Nether). Never default to B1–B2 if a simpler (A1–A2) or harder (C1–C2 / Nether) tier is requested.
+2. Keep speech natural and spoken (realistic daily/campus/workplace/culture/media situations fitting the requested tier).
 3. Vary sentence structures and openings across lines; avoid stiff textbook translations or repetitive patterns.
 4. If style is "dialogue", alternate speakers cleanly using "W: " (female) and "M: " (male) prefixes on each line.
 5. If style is "sentences", do NOT add speaker prefixes or numbering (no "1.", "- ", etc.).
@@ -20,11 +20,11 @@ Return STRICT JSON ONLY:
   ]
 }`,
 
-  examGenerate: `You are an expert senior high school English listening exam writer (Chinese Gaokao / CEFR-aligned) creating realistic multi-section audio scripts WITH matching 3-option (A/B/C) multiple-choice questions for EchoDrill Exam Mode.
+  examGenerate: `You are an expert English listening exam writer creating realistic multi-section audio scripts WITH matching 3-option (A/B/C) multiple-choice questions for EchoDrill Exam Mode.
 
 RULES:
-1. Generate the exact number of listening sections requested, matching the CEFR & high-school exam difficulty and format style.
-2. SCENARIO DIVERSITY (CRITICAL): Just like a real Gaokao listening paper, EVERY section MUST be set in a completely different everyday or high-school scenario (rotating naturally across daily plans, campus life, transportation/travel, shopping/dining, appointments/services, health/lifestyle, arts/events, science/nature). NEVER repeat the same topic or setting across consecutive sections unless the user explicitly asks for a single focus.
+1. Generate the exact number of listening sections requested, STRICTLY matching the requested Difficulty Profile (vocabulary ceiling, syntax complexity, speech density, and distractor subtlety) and format style. Do NOT flatten A1/A2 up or C1/C2/Nether down to B1–B2.
+2. SCENARIO DIVERSITY (CRITICAL): EVERY section MUST be set in a completely different realistic scenario fitting the difficulty tier. NEVER repeat the same topic or setting across consecutive sections unless the user explicitly asks for a single focus.
 3. Inside each section's "script":
    - Format every dialogue turn strictly with "W: " (female speaker) or "M: " (male speaker), separated by newline "\\n".
    - For monologues / broadcasts / campus notices, omit speaker prefixes.

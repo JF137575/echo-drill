@@ -83,10 +83,24 @@ export interface ExamQuestion {
   evidence?: string;
 }
 
+export type DifficultyLevel =
+  | 'a1'
+  | 'a1_a2'
+  | 'a2'
+  | 'a2_b1'
+  | 'b1'
+  | 'b1_b2'
+  | 'b2'
+  | 'b2_c1'
+  | 'c1'
+  | 'c1_c2'
+  | 'c2'
+  | 'nether';
+
 export interface MaterialGenerateRequest {
   mode: 'reading' | 'exam';
   topic?: string;
-  difficulty: 'a1_a2' | 'b1' | 'b1_b2' | 'b2';
+  difficulty: DifficultyLevel;
   count: number;
   style: 'sentences' | 'dialogue' | 'long_dialogue' | 'monologue' | 'mixed';
   includeWeaknesses?: boolean;
@@ -120,12 +134,19 @@ export type KokoroStatus =
   | { state: 'ready'; device: 'cpu' | 'cuda'; gpuFallback?: KokoroGpuFallback }
   | { state: 'error'; message: string };
 
+export interface RandomVoiceConfig {
+  enabled: boolean;
+  voicePool: string[];
+}
+
 export interface TTSSettings extends VoiceSettings {
   kokoroInstall: KokoroInstallSettings;
   rate: number;
   proxyUrl: string;
   examThinkPauseSec: number;
   examReactPauseSec: number;
+  synthesisRandomVoice: RandomVoiceConfig;
+  examRandomVoice: RandomVoiceConfig;
 }
 
 export interface AppSettings {

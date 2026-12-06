@@ -7,7 +7,7 @@ import { ReadingIntake } from './components/ReadingIntake';
 import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, DrillItem, PromptKey, SynthesisSessionConfig, WeaknessItem } from './types';
+import { AppSettings, DrillItem, PromptKey, RandomVoiceConfig, SynthesisSessionConfig, WeaknessItem } from './types';
 import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
@@ -81,6 +81,11 @@ export function App() {
     (async () => {
       const s = await window.echoAPI.settings.get();
       setSettings(s);
+      setSynthesisOptions((prev) => ({
+        ...prev,
+        randomVoiceEnabled: s.tts.synthesisRandomVoice?.enabled ?? false,
+        voicePool: s.tts.synthesisRandomVoice?.voicePool ?? [],
+      }));
       soundEngine.updateSettings(s.sound);
       await refreshData();
       if (s.llm.provider === 'ollama') {
@@ -168,6 +173,24 @@ export function App() {
       setReadingLoading(false);
     }
   };
+
+  const handleSaveRandomVoice = useCallback(
+    (target: 'synthesis' | 'exam', config: RandomVoiceConfig) => {
+      setSettings((prev) => {
+        if (!prev) return prev;
+        const next: AppSettings = {
+          ...prev,
+          tts: {
+            ...prev.tts,
+            [target === 'synthesis' ? 'synthesisRandomVoice' : 'examRandomVoice']: config,
+          },
+        };
+        void window.echoAPI.settings.update({ tts: next.tts });
+        return next;
+      });
+    },
+    []
+  );
 
   const loadNextSynthesis = useCallback(async (config?: SynthesisSessionConfig) => {
     const sessionId = synthesisSessionIdRef.current;
@@ -465,6 +488,7 @@ export function App() {
           weaknessCount={weaknesses.length}
           resetSignal={examResetSignal}
           onOpenPromptSettings={() => openSettingsAt('prompts')}
+          onRandomVoiceChange={(cfg) => handleSaveRandomVoice('exam', cfg)}
         />
       </div>
 
@@ -476,6 +500,7 @@ export function App() {
             initialOptions={synthesisOptions}
             onStart={handleStartSynthesis}
             onGoReading={() => setMode('reading')}
+            onRandomVoiceChange={(cfg) => handleSaveRandomVoice('synthesis', cfg)}
           />
         ) : synthesisFinished ? (
           <div className="flex-1 flex items-center justify-center px-6">

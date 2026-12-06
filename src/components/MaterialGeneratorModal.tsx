@@ -25,10 +25,18 @@ const DIFFICULTIES: Array<{
   id: MaterialGenerateRequest['difficulty'];
   cefr: string;
 }> = [
+  { id: 'a1', cefr: 'A1' },
   { id: 'a1_a2', cefr: 'A1–A2' },
+  { id: 'a2', cefr: 'A2' },
+  { id: 'a2_b1', cefr: 'A2–B1' },
   { id: 'b1', cefr: 'B1' },
   { id: 'b1_b2', cefr: 'B1–B2' },
   { id: 'b2', cefr: 'B2' },
+  { id: 'b2_c1', cefr: 'B2–C1' },
+  { id: 'c1', cefr: 'C1' },
+  { id: 'c1_c2', cefr: 'C1–C2' },
+  { id: 'c2', cefr: 'C2' },
+  { id: 'nether', cefr: 'Nether' },
 ];
 
 const READING_STYLES: Array<{ id: MaterialGenerateRequest['style']; label: string }> = [
@@ -174,21 +182,29 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
           <div>
             <label className="block text-[12px] text-zinc-400 mb-2">难度</label>
             <div className="grid grid-cols-4 gap-2">
-              {DIFFICULTIES.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setDifficulty(d.id)}
-                  className={`py-2 px-2.5 rounded-lg border text-center font-mono text-[12.5px] font-medium transition-colors cursor-pointer ${
-                    difficulty === d.id
-                      ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-300'
-                      : 'bg-[#0D0E11] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {d.cefr}
-                </button>
-              ))}
+              {DIFFICULTIES.map((d) => {
+                const isNether = d.id === 'nether';
+                const selected = difficulty === d.id;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setDifficulty(d.id)}
+                    className={`py-2 px-2 rounded-lg border text-center font-mono text-[12px] font-medium transition-colors cursor-pointer ${
+                      selected
+                        ? isNether
+                          ? 'bg-rose-500/15 border-rose-500/45 text-rose-300'
+                          : 'bg-emerald-500/12 border-emerald-500/40 text-emerald-300'
+                        : isNether
+                        ? 'bg-[#0D0E11] border-rose-500/20 text-rose-400/80 hover:text-rose-300 hover:border-rose-500/35'
+                        : 'bg-[#0D0E11] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {d.cefr}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

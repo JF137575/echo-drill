@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Infinity as InfinityIcon, Hash, Check } from 'lucide-react';
-import { SynthesisDifficulty, SynthesisSessionConfig, TTSSettings, TTSVoiceOption } from '../types';
+import { RandomVoiceConfig, SynthesisDifficulty, SynthesisSessionConfig, TTSSettings, TTSVoiceOption } from '../types';
 import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
 
 export interface SynthesisLaunchOptions extends SynthesisSessionConfig {
@@ -15,15 +15,24 @@ interface SynthesisStartProps {
   initialOptions: SynthesisLaunchOptions;
   onStart: (options: SynthesisLaunchOptions) => void;
   onGoReading: () => void;
+  onRandomVoiceChange?: (config: RandomVoiceConfig) => void;
 }
 
 const PRESET_COUNTS = [5, 10, 15, 20];
 const DIFFICULTIES: Record<SynthesisDifficulty, { label: string; description: string }> = {
   adaptive: { label: '自适应', description: '参考近期练习记录调整句长。' },
+  a1: { label: 'A1', description: '约 5–9 词，入门核心基础词汇与极简短句。' },
   a1_a2: { label: 'A1–A2', description: '约 8–12 词，常用词汇和简单句。' },
+  a2: { label: 'A2', description: '约 9–14 词，日常基础表达与简单连接词。' },
+  a2_b1: { label: 'A2–B1', description: '约 10–15 词，校园生活对话与基础短语动词。' },
   b1: { label: 'B1', description: '约 10–16 词，日常口语和简单从句。' },
   b1_b2: { label: 'B1–B2', description: '约 12–18 词，自然口语和更丰富的句式。' },
   b2: { label: 'B2', description: '约 14–22 词，较复杂的从句和更丰富的词汇。' },
+  b2_c1: { label: 'B2–C1', description: '约 15–24 词，地道固定搭配与较快语流表达。' },
+  c1: { label: 'C1', description: '约 16–26 词，高阶词汇、多重从句与隐含态度。' },
+  c1_c2: { label: 'C1–C2', description: '约 18–28 词，高密度信息流与精准修辞变化。' },
+  c2: { label: 'C2', description: '约 18–30 词，母语学术/深度讨论级别的复杂长难句。' },
+  nether: { label: 'Nether', description: '约 20–32+ 词，地狱级原生母语极限语境：高密度俚语、嵌套从句与隐晦反讽。' },
 };
 
 export const SynthesisStart: React.FC<SynthesisStartProps> = ({
@@ -32,6 +41,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   initialOptions,
   onStart,
   onGoReading,
+  onRandomVoiceChange,
 }) => {
   const [voiceCatalog, setVoiceCatalog] = useState<TTSVoiceOption[]>([]);
   const [difficulty, setDifficulty] = useState(initialOptions.difficulty);
@@ -55,11 +65,30 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   }, []);
 
   const toggleVoice = (key: string) => {
+    let nextPool = activePool;
     if (activePool.includes(key)) {
-      if (activePool.length > 1) setVoicePool(activePool.filter((voice) => voice !== key));
+      if (activePool.length > 1) {
+        nextPool = activePool.filter((voice) => voice !== key);
+      } else {
+        return;
+      }
     } else {
-      setVoicePool([...activePool, key]);
+      nextPool = [...activePool, key];
     }
+    setVoicePool(nextPool);
+    onRandomVoiceChange?.({ enabled: randomVoiceEnabled, voicePool: nextPool });
+  };
+
+  const handleToggleRandomVoice = () => {
+    const nextEnabled = !randomVoiceEnabled;
+    setRandomVoiceEnabled(nextEnabled);
+    onRandomVoiceChange?.({ enabled: nextEnabled, voicePool: activePool });
+  };
+
+  const handleSelectAllVoices = () => {
+    const nextPool = voices.map(voiceKey);
+    setVoicePool(nextPool);
+    onRandomVoiceChange?.({ enabled: randomVoiceEnabled, voicePool: nextPool });
   };
 
   const handleLaunch = () => {
@@ -123,23 +152,36 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
             role="radiogroup"
             aria-labelledby="synthesis-difficulty-label"
             aria-describedby="synthesis-difficulty-description"
-            className="grid grid-cols-3 sm:grid-cols-5 gap-2"
+            className="grid grid-cols-3 sm:grid-cols-4 gap-2"
           >
-            {(Object.keys(DIFFICULTIES) as SynthesisDifficulty[]).map((level) => (
-              <label key={level} className="cursor-pointer">
-                <input
-                  type="radio"
-                  name="synthesis-difficulty"
-                  value={level}
-                  checked={difficulty === level}
-                  onChange={() => setDifficulty(level)}
-                  className="peer sr-only"
-                />
-                <span className="block rounded-lg border border-white/[0.07] bg-[#0D0E11] px-2 py-1.5 text-center text-[12px] font-medium text-zinc-400 transition-colors hover:text-zinc-200 peer-checked:border-emerald-500/40 peer-checked:bg-emerald-500/12 peer-checked:text-emerald-300 peer-focus-visible:outline-2 peer-focus-visible:outline-emerald-400">
-                  {DIFFICULTIES[level].label}
-                </span>
-              </label>
-            ))}
+            {(Object.keys(DIFFICULTIES) as SynthesisDifficulty[]).map((level) => {
+              const isNether = level === 'nether';
+              const isAdaptive = level === 'adaptive';
+              return (
+                <label
+                  key={level}
+                  className={`cursor-pointer ${isAdaptive ? 'col-span-3 sm:col-span-4' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="synthesis-difficulty"
+                    value={level}
+                    checked={difficulty === level}
+                    onChange={() => setDifficulty(level)}
+                    className="peer sr-only"
+                  />
+                  <span
+                    className={`block rounded-lg border px-2 py-1.5 text-center text-[12px] font-medium transition-colors ${
+                      isNether
+                        ? 'border-rose-500/25 bg-[#0D0E11] text-rose-400/85 hover:border-rose-500/40 hover:text-rose-300 peer-checked:border-rose-500/50 peer-checked:bg-rose-500/15 peer-checked:text-rose-300'
+                        : 'border-white/[0.07] bg-[#0D0E11] text-zinc-400 hover:text-zinc-200 peer-checked:border-emerald-500/40 peer-checked:bg-emerald-500/12 peer-checked:text-emerald-300'
+                    }`}
+                  >
+                    {DIFFICULTIES[level].label}
+                  </span>
+                </label>
+              );
+            })}
           </div>
           <p id="synthesis-difficulty-description" className="mt-2 text-[11.5px] text-zinc-400">
             {DIFFICULTIES[difficulty].description}
@@ -234,7 +276,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
               aria-labelledby="synthesis-random-voice-label"
               aria-checked={randomVoiceEnabled}
               disabled={voices.length === 0}
-              onClick={() => setRandomVoiceEnabled((v) => !v)}
+              onClick={handleToggleRandomVoice}
               className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
                 randomVoiceEnabled ? 'bg-emerald-500' : 'bg-zinc-700'
               }`}
@@ -253,7 +295,7 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
                 <span>选择参与随机抽选的发音人（至少 1 位）</span>
                 <button
                   type="button"
-                  onClick={() => setVoicePool(voices.map(voiceKey))}
+                  onClick={handleSelectAllVoices}
                   className="text-emerald-400 hover:text-emerald-300 cursor-pointer"
                 >
                   全选
