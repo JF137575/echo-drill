@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { ExamLine, ExamPhase } from './ExamMode';
+import { DictionaryWords, type DictionaryLookupHandler } from './DictionaryLookup';
 
 interface LiveSubtitleProps {
   visible: boolean;
@@ -7,6 +8,7 @@ interface LiveSubtitleProps {
   isPaused: boolean;
   currentLine: ExamLine | undefined;
   audioRef: React.MutableRefObject<HTMLAudioElement | null>;
+  onDictionaryLookup?: DictionaryLookupHandler;
 }
 
 interface TimedWord {
@@ -135,6 +137,7 @@ export const LiveSubtitle: React.FC<LiveSubtitleProps> = ({
   isPaused,
   currentLine,
   audioRef,
+  onDictionaryLookup,
 }) => {
   const cues = useMemo(
     () => (currentLine ? buildSubtitleCues(currentLine.spokenText) : []),
@@ -222,7 +225,7 @@ export const LiveSubtitle: React.FC<LiveSubtitleProps> = ({
       }`}
     >
       {activeCue && currentLine && (
-        <div className="max-w-2xl rounded-lg bg-[#090A0D]/82 backdrop-blur-md px-5 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06]">
+        <div className={`max-w-2xl rounded-lg bg-[#090A0D]/82 backdrop-blur-md px-5 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] ${show && onDictionaryLookup ? 'pointer-events-auto' : ''}`}>
           <p className="text-[16.5px] sm:text-[17.5px] leading-snug tracking-[0.008em] text-center">
             {currentLine.speaker !== 'default' && (
               <span
@@ -240,7 +243,7 @@ export const LiveSubtitle: React.FC<LiveSubtitleProps> = ({
                     idx <= pos.wordIdx ? 'text-zinc-50' : 'text-zinc-400/70'
                   }`}
                 >
-                  {w.text}
+                  <DictionaryWords text={w.text} onLookup={show ? onDictionaryLookup : undefined} />
                 </span>
                 {idx < activeCue.words.length - 1 ? ' ' : ''}
               </React.Fragment>

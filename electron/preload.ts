@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppSettings, MaterialGenerateRequest, PromptKey, SubmitResultPayload, VoiceSelection } from './types';
+import { AppSettingsPatch, DictionaryAccent, DifficultyLevel, MaterialGenerateRequest, PromptKey, SubmitResultPayload, VoiceSelection } from './types';
 
 const api = {
   window: {
@@ -17,9 +17,13 @@ const api = {
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
-    update: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
+    update: (patch: AppSettingsPatch) => ipcRenderer.invoke('settings:update', patch),
     resetKeybindings: () => ipcRenderer.invoke('settings:resetKeybindings'),
     resetPrompts: (key?: PromptKey) => ipcRenderer.invoke('settings:resetPrompts', key),
+  },
+  dictionary: {
+    lookup: (word: string) => ipcRenderer.invoke('dictionary:lookup', word),
+    pronounce: (word: string, accent: DictionaryAccent) => ipcRenderer.invoke('dictionary:pronounce', word, accent),
   },
   llm: {
     listOllamaModels: (baseUrl?: string) => ipcRenderer.invoke('llm:listOllamaModels', baseUrl),
@@ -29,8 +33,8 @@ const api = {
     formatExamScript: (rawText: string) => ipcRenderer.invoke('llm:formatExamScript', rawText),
     generateMaterial: (req: MaterialGenerateRequest) =>
       ipcRenderer.invoke('llm:generateMaterial', req),
-    generateExamQuestions: (scriptText: string) =>
-      ipcRenderer.invoke('llm:generateExamQuestions', scriptText),
+    generateExamQuestions: (scriptText: string, difficulty?: DifficultyLevel) =>
+      ipcRenderer.invoke('llm:generateExamQuestions', scriptText, difficulty),
   },
   tts: {
     listVoices: () => ipcRenderer.invoke('tts:listVoices'),

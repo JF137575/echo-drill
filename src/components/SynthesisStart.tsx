@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Infinity as InfinityIcon, Hash, Check } from 'lucide-react';
+import { DifficultyDrawer } from './DifficultyDrawer';
 import { RandomVoiceConfig, SynthesisDifficulty, SynthesisSessionConfig, TTSSettings, TTSVoiceOption } from '../types';
 import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
 
@@ -10,6 +11,8 @@ export interface SynthesisLaunchOptions extends SynthesisSessionConfig {
 }
 
 interface SynthesisStartProps {
+  difficulty: SynthesisDifficulty;
+  onDifficultyChange: (difficulty: SynthesisDifficulty) => void;
   weaknessCount: number;
   ttsSettings: TTSSettings;
   initialOptions: SynthesisLaunchOptions;
@@ -21,21 +24,23 @@ interface SynthesisStartProps {
 const PRESET_COUNTS = [5, 10, 15, 20];
 const DIFFICULTIES: Record<SynthesisDifficulty, { label: string; description: string }> = {
   adaptive: { label: '自适应', description: '参考近期练习记录调整句长。' },
-  a1: { label: 'A1', description: '约 5–9 词，入门核心基础词汇与极简短句。' },
-  a1_a2: { label: 'A1–A2', description: '约 8–12 词，常用词汇和简单句。' },
-  a2: { label: 'A2', description: '约 9–14 词，日常基础表达与简单连接词。' },
+  a1: { label: 'A1', description: '约 5–8 词，入门核心基础词汇与极简短句。' },
+  a1_a2: { label: 'A1–A2', description: '约 7–11 词，常用词汇和简单句。' },
+  a2: { label: 'A2', description: '约 9–13 词，日常基础表达与简单连接词。' },
   a2_b1: { label: 'A2–B1', description: '约 10–15 词，校园生活对话与基础短语动词。' },
-  b1: { label: 'B1', description: '约 10–16 词，日常口语和简单从句。' },
+  b1: { label: 'B1', description: '约 11–16 词，日常口语和简单从句。' },
   b1_b2: { label: 'B1–B2', description: '约 12–18 词，自然口语和更丰富的句式。' },
   b2: { label: 'B2', description: '约 14–22 词，较复杂的从句和更丰富的词汇。' },
   b2_c1: { label: 'B2–C1', description: '约 15–24 词，地道固定搭配与较快语流表达。' },
-  c1: { label: 'C1', description: '约 16–26 词，高阶词汇、多重从句与隐含态度。' },
+  c1: { label: 'C1', description: '约 17–26 词，高阶词汇、多重从句与隐含态度。' },
   c1_c2: { label: 'C1–C2', description: '约 18–28 词，高密度信息流与精准修辞变化。' },
-  c2: { label: 'C2', description: '约 18–30 词，母语学术/深度讨论级别的复杂长难句。' },
-  nether: { label: 'Nether', description: '约 20–32+ 词，地狱级原生母语极限语境：高密度俚语、嵌套从句与隐晦反讽。' },
+  c2: { label: 'C2', description: '约 20–30 词，母语学术/深度讨论级别的复杂长难句。' },
+  nether: { label: 'Nether', description: '约 22–34 词，高密度习语、语体切换与隐晦反讽。' },
 };
 
 export const SynthesisStart: React.FC<SynthesisStartProps> = ({
+  difficulty,
+  onDifficultyChange,
   weaknessCount,
   ttsSettings,
   initialOptions,
@@ -44,7 +49,6 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
   onRandomVoiceChange,
 }) => {
   const [voiceCatalog, setVoiceCatalog] = useState<TTSVoiceOption[]>([]);
-  const [difficulty, setDifficulty] = useState(initialOptions.difficulty);
   const [randomVoiceEnabled, setRandomVoiceEnabled] = useState(initialOptions.randomVoiceEnabled);
   const [voicePool, setVoicePool] = useState<string[]>(initialOptions.voicePool);
   const [countMode, setCountMode] = useState<'infinite' | 'custom'>(
@@ -145,47 +149,50 @@ export const SynthesisStart: React.FC<SynthesisStartProps> = ({
         </div>
 
         <div className="px-6 py-4">
-          <div id="synthesis-difficulty-label" className="mb-2 text-[13px] font-medium text-zinc-200">
-            造句难度
-          </div>
-          <div
-            role="radiogroup"
-            aria-labelledby="synthesis-difficulty-label"
-            aria-describedby="synthesis-difficulty-description"
-            className="grid grid-cols-3 sm:grid-cols-4 gap-2"
+          <DifficultyDrawer
+            label="造句难度"
+            labelId="synthesis-difficulty-label"
+            selectedLabel={DIFFICULTIES[difficulty].label}
           >
-            {(Object.keys(DIFFICULTIES) as SynthesisDifficulty[]).map((level) => {
-              const isNether = level === 'nether';
-              const isAdaptive = level === 'adaptive';
-              return (
-                <label
-                  key={level}
-                  className={`cursor-pointer ${isAdaptive ? 'col-span-3 sm:col-span-4' : ''}`}
-                >
-                  <input
-                    type="radio"
-                    name="synthesis-difficulty"
-                    value={level}
-                    checked={difficulty === level}
-                    onChange={() => setDifficulty(level)}
-                    className="peer sr-only"
-                  />
-                  <span
-                    className={`block rounded-lg border px-2 py-1.5 text-center text-[12px] font-medium transition-colors ${
-                      isNether
-                        ? 'border-rose-500/25 bg-[#0D0E11] text-rose-400/85 hover:border-rose-500/40 hover:text-rose-300 peer-checked:border-rose-500/50 peer-checked:bg-rose-500/15 peer-checked:text-rose-300'
-                        : 'border-white/[0.07] bg-[#0D0E11] text-zinc-400 hover:text-zinc-200 peer-checked:border-emerald-500/40 peer-checked:bg-emerald-500/12 peer-checked:text-emerald-300'
-                    }`}
+            <div
+              role="radiogroup"
+              aria-labelledby="synthesis-difficulty-label"
+              aria-describedby="synthesis-difficulty-description"
+              className="grid grid-cols-3 sm:grid-cols-4 gap-2"
+            >
+              {(Object.keys(DIFFICULTIES) as SynthesisDifficulty[]).map((level) => {
+                const isNether = level === 'nether';
+                const isAdaptive = level === 'adaptive';
+                return (
+                  <label
+                    key={level}
+                    className={`cursor-pointer ${isAdaptive ? 'col-span-3 sm:col-span-4' : ''}`}
                   >
-                    {DIFFICULTIES[level].label}
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-          <p id="synthesis-difficulty-description" className="mt-2 text-[11.5px] text-zinc-400">
-            {DIFFICULTIES[difficulty].description}
-          </p>
+                    <input
+                      type="radio"
+                      name="synthesis-difficulty"
+                      value={level}
+                      checked={difficulty === level}
+                      onChange={() => onDifficultyChange(level)}
+                      className="peer sr-only"
+                    />
+                    <span
+                      className={`block rounded-lg border px-2 py-1.5 text-center text-[12px] font-medium transition-colors peer-focus-visible:ring-1 peer-focus-visible:ring-emerald-500/60 ${
+                        isNether
+                          ? 'border-rose-500/25 bg-[#0D0E11] text-rose-400/85 hover:border-rose-500/40 hover:text-rose-300 peer-checked:border-rose-500/50 peer-checked:bg-rose-500/15 peer-checked:text-rose-300'
+                          : 'border-white/[0.07] bg-[#0D0E11] text-zinc-400 hover:text-zinc-200 peer-checked:border-emerald-500/40 peer-checked:bg-emerald-500/12 peer-checked:text-emerald-300'
+                      }`}
+                    >
+                      {DIFFICULTIES[level].label}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p id="synthesis-difficulty-description" className="mt-2 text-[11.5px] text-zinc-400">
+              {DIFFICULTIES[difficulty].description}
+            </p>
+          </DifficultyDrawer>
         </div>
 
         {/* Drill Count Mode */}

@@ -3,6 +3,7 @@ import { ChildProcess, execFile, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { LocalDatabase } from './db';
+import { getDictionaryPronunciation, lookupDictionaryWord } from './dictionary';
 import { formatExamTranscriptWithLLM } from './llm/examFormatter';
 import { generateExamQuestionsWithLLM, generateMaterialWithLLM } from './llm/generator';
 import { parseSentenceWithLLM } from './llm/parser';
@@ -12,7 +13,8 @@ import { SettingsStore } from './settings';
 import { TTSManager } from './tts/ttsManager';
 import { getVoiceForSpeaker, isVoiceEnabled, type VoiceSelection } from './tts/voiceSettings';
 import {
-  AppSettings,
+  AppSettingsPatch,
+  DifficultyLevel,
   MaterialGenerateRequest,
   PromptKey,
   SubmitResultPayload,
@@ -176,7 +178,7 @@ function registerIpcHandlers() {
 
   // Settings
   ipcMain.handle('settings:get', () => settingsStore.get());
-  ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => {
+  ipcMain.handle('settings:update', (_e, patch: AppSettingsPatch) => {
     const updated = settingsStore.update(patch);
     if (patch.display) {
       mainWindow?.webContents.setZoomFactor(updated.display.zoomPercent / 100);
@@ -192,6 +194,17 @@ function registerIpcHandlers() {
     synthesisEngine.clearQueue();
     return settingsStore.resetPrompts(key);
   });
+
+  ipcMain.handle('dictionary:lookup', (_e, word: unknown) =>
+    settingsStore.get().experimental.dictionaryLookup === true
+      ? lookupDictionaryWord(word)
+      : { status: 'disabled' }
+  );
+  ipcMain.handle('dictionary:pronounce', (_e, word: unknown, accent: unknown) =>
+    settingsStore.get().experimental.dictionaryLookup === true
+      ? getDictionaryPronunciation(word, accent)
+      : null
+  );
 
   // Ollama discovery & lifecycle controls
   ipcMain.handle('llm:listOllamaModels', async (_e, baseUrl?: string) => {
@@ -227,9 +240,9 @@ function registerIpcHandlers() {
   });
 
   // Generate matching Gaokao multiple-choice questions for any imported exam script
-  ipcMain.handle('llm:generateExamQuestions', async (_e, scriptText: string) => {
+  ipcMain.handle('llm:generateExamQuestions', async (_e, scriptText: string, difficulty?: DifficultyLevel) => {
     const settings = settingsStore.get();
-    const questions = await generateExamQuestionsWithLLM(scriptText, settings.llm);
+    const questions = await generateExamQuestionsWithLLM(scriptText, settings.llm, difficulty ?? settings.difficulties.exam);
     return { questions };
   });
 

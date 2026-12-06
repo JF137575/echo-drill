@@ -20,6 +20,7 @@ import { EXAM_OPTION_KEYS, type ExamOptionKey, type ExamQuestion } from '../type
 import { soundEngine } from '../utils/sound';
 import { AudioRhythmOrb } from './AudioRhythmOrb';
 import { LiveSubtitle } from './LiveSubtitle';
+import type { DictionaryLookupHandler } from './DictionaryLookup';
 import type { ExamLine, ExamPhase, ExamSection } from './ExamMode';
 
 interface ExamQuizStageProps {
@@ -39,6 +40,7 @@ interface ExamQuizStageProps {
   audioRef: React.MutableRefObject<HTMLAudioElement | null>;
   showTranscript: boolean;
   isInputBlocked: boolean;
+  onDictionaryLookup?: DictionaryLookupHandler;
   previewLineId: string | null;
   onToggleTranscript: () => void;
   onTogglePlayPause: () => void;
@@ -97,6 +99,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
   audioRef,
   showTranscript,
   isInputBlocked,
+  onDictionaryLookup,
   previewLineId,
   onToggleTranscript,
   onTogglePlayPause,
@@ -969,6 +972,7 @@ export const ExamQuizStage: React.FC<ExamQuizStageProps> = ({
           isPaused={isPaused}
           currentLine={currentLine}
           audioRef={audioRef}
+          onDictionaryLookup={onDictionaryLookup}
         />
       </div>
 

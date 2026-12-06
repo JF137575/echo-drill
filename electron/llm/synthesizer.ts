@@ -3,98 +3,59 @@ import { TTSManager } from '../tts/ttsManager';
 import { getVoiceForSpeaker, isVoiceEnabled, voiceKey, type VoiceSelection } from '../tts/voiceSettings';
 import { AppSettings, DrillItem, SemanticUnit, SynthesisDifficulty, SynthesisSessionConfig, WeaknessItem } from '../types';
 import { alignUnitsToSentence, fallbackParseSentence, sanitizeOverMergedUnits } from './parser';
+import { DIFFICULTY_PROFILES } from './difficulty';
 import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
 
-const DIFFICULTY_PROFILES: Record<
-  Exclude<SynthesisDifficulty, 'adaptive'>,
-  { instruction: string; fallback: (target: string) => string[] }
-> = {
-  a1: {
-    instruction: 'CEFR A1 (Beginner). Strictly 5–8 words, top-500 basic words only, single simple clause in present/past simple, ZERO idioms or subordinate clauses.',
-    fallback: (target) => [
-      `Please say “${target}” slowly.`,
-      `I know the word “${target}” now.`,
-    ],
-  },
-  a1_a2: {
-    instruction: 'CEFR A1–A2 (Elementary). 7–11 words, top-1000 everyday words, at most one basic and/but/because clause.',
-    fallback: (target) => [
-      `Can you say “${target}” one more time for me?`,
-      `We heard “${target}” on the radio this morning.`,
-    ],
-  },
-  a2: {
-    instruction: 'CEFR A2. 9–13 words, ~1500-word everyday vocabulary, and simple time/reason connectors like when, before, or because.',
-    fallback: (target) => [
-      `She explained what “${target}” means when we met after class.`,
-      `I wrote “${target}” in my notebook so I would remember it.`,
-    ],
-  },
-  a2_b1: {
-    instruction: 'CEFR A2–B1. 10–15 words, ~2200-word daily conversation vocabulary, simple phrasal verbs, and one subordinate clause.',
-    fallback: (target) => [
-      `He mentioned “${target}” twice while we were walking back to the library.`,
-      `I wasn't sure about “${target}” until she gave me a quick example.`,
-    ],
-  },
-  b1: {
-    instruction: 'CEFR B1. 11–16 words, ~3500-word spoken vocabulary, common phrasal verbs, and one straightforward subordinate clause.',
-    fallback: (target) => [
-      `I heard her say “${target}” while we were waiting for the bus.`,
-      `I wrote down “${target}” because I wanted to ask you about it later.`,
-    ],
-  },
-  b1_b2: {
-    instruction: 'CEFR B1–B2. 12–18 words, ~4000-word natural conversational phrasing, varied clause structures, and common idioms.',
-    fallback: (target) => [
-      `When he said “${target}” in the meeting, I thought he was talking about next week's plans.`,
-      `I was about to leave when I heard someone say “${target}” and stopped to listen.`,
-    ],
-  },
-  b2: {
-    instruction: 'CEFR B2. 14–22 words, ~5500-word nuanced vocabulary, conditionals/participles/embedded clauses, and idiomatic expressions.',
-    fallback: (target) => [
-      `Although I'd heard “${target}” several times before, I didn't realize what it meant until she described the whole situation.`,
-      `The moment she brought up “${target}”, I realized I'd been taking her earlier remarks a little too literally.`,
-    ],
-  },
-  b2_c1: {
-    instruction: 'CEFR B2–C1. 15–24 words, ~7000-word range, fast-paced natural phrasing, subtle hedging, and idiomatic collocations.',
-    fallback: (target) => [
-      `Even though she only dropped “${target}” in passing, everyone in the room immediately picked up on what she was hinting at.`,
-      `Had I paid closer attention when he mentioned “${target}”, I wouldn't have misread the whole timeline.`,
-    ],
-  },
-  c1: {
-    instruction: 'CEFR C1. 17–26 words, 8500+ word range, sophisticated lexical choices, inversion/concessive/multi-clause syntax, and understated nuance or irony.',
-    fallback: (target) => [
-      `What struck me wasn't that he casually slipped “${target}” into his argument, but that nobody bothered to challenge the assumption behind it.`,
-      `Whenever the committee resorts to phrases like “${target}”, you can bet they're quietly shelving the proposal for another quarter.`,
-    ],
-  },
-  c1_c2: {
-    instruction: 'CEFR C1–C2. 18–28 words, 10000+ word range, dense information flow, rapid conversational pivots, and refined idiomatic precision.',
-    fallback: (target) => [
-      `By the time she circled back to “${target}” at the end of her briefing, the subtle shift in tone had already upended half of our original projections.`,
-      `It's telling that he framed the entire dispute around “${target}” rather than addressing the structural bottleneck everyone else could plainly see.`,
-    ],
-  },
-  c2: {
-    instruction: 'CEFR C2 (Mastery). 20–30 words, 12000+ word range, unadapted educated native discourse, complex nested clauses, and subtle cultural or rhetorical nuance.',
-    fallback: (target) => [
-      `Beneath his seemingly offhand reference to “${target}” lay a thinly veiled critique of the consensus that had governed the department for nearly a decade.`,
-      `Rarely does a passing remark about “${target}” encapsulate so much institutional inertia while sounding, on the surface, entirely conciliatory.`,
-    ],
-  },
-  nether: {
-    instruction:
-      'NETHER (Extreme Native Hell Mode). 22–34+ words, unrestricted native vocabulary, unsimplified rapid native speech, dense colloquialisms/slang or sharp rhetorical twists, nested multi-clause modifiers, litotes/sarcasm, while keeping the target natural.',
-    fallback: (target) => [
-      `The way he casually tossed “${target}” into a half-sarcastic aside while everyone was still scrambling to unpack his previous caveat completely threw the panel off balance.`,
-      `Unless you're already steeped in the local vernacular, catching “${target}” mid-ramble amid three overlapping clauses and a deadpan understatement is borderline unforgiving.`,
-    ],
-  },
+const FALLBACK_SENTENCES: Record<Exclude<SynthesisDifficulty, 'adaptive'>, (target: string) => string[]> = {
+  a1: (target) => [
+    `Please say “${target}” slowly.`,
+    `I know the word “${target}” now.`,
+  ],
+  a1_a2: (target) => [
+    `Can you say “${target}” one more time for me?`,
+    `We heard “${target}” on the radio this morning.`,
+  ],
+  a2: (target) => [
+    `She explained what “${target}” means when we met after class.`,
+    `I wrote “${target}” in my notebook so I would remember it.`,
+  ],
+  a2_b1: (target) => [
+    `He mentioned “${target}” twice while we were walking back to the library.`,
+    `I wasn't sure about “${target}” until she gave me a quick example.`,
+  ],
+  b1: (target) => [
+    `I heard her say “${target}” while we were waiting for the bus.`,
+    `I wrote down “${target}” because I wanted to ask you about it later.`,
+  ],
+  b1_b2: (target) => [
+    `When he said “${target}” in the meeting, I thought he was talking about next week's plans.`,
+    `I was about to leave when I heard someone say “${target}” and stopped to listen.`,
+  ],
+  b2: (target) => [
+    `Although I'd heard “${target}” several times before, I didn't realize what it meant until she described the whole situation.`,
+    `The moment she brought up “${target}”, I realized I'd been taking her earlier remarks a little too literally.`,
+  ],
+  b2_c1: (target) => [
+    `Even though she only dropped “${target}” in passing, everyone in the room immediately picked up on what she was hinting at.`,
+    `Had I paid closer attention when he mentioned “${target}”, I wouldn't have misread the whole timeline.`,
+  ],
+  c1: (target) => [
+    `What struck me wasn't that he casually slipped “${target}” into his argument, but that nobody bothered to challenge the assumption behind it.`,
+    `Whenever the committee resorts to phrases like “${target}”, you can bet they're quietly shelving the proposal for another quarter.`,
+  ],
+  c1_c2: (target) => [
+    `By the time she circled back to “${target}” at the end of her briefing, the subtle shift in tone had already upended half of our original projections.`,
+    `It's telling that he framed the entire dispute around “${target}” rather than addressing the structural bottleneck everyone else could plainly see.`,
+  ],
+  c2: (target) => [
+    `Beneath his seemingly offhand reference to “${target}” lay a thinly veiled critique of the consensus that had governed the department for nearly a decade.`,
+    `Rarely does a passing remark about “${target}” encapsulate so much institutional inertia while sounding, on the surface, entirely conciliatory.`,
+  ],
+  nether: (target) => [
+    `The way he casually tossed “${target}” into a half-sarcastic aside while everyone was still scrambling to unpack his previous caveat completely threw the panel off balance.`,
+    `Unless you're already steeped in the local vernacular, catching “${target}” mid-ramble amid three overlapping clauses and a deadpan understatement is borderline unforgiving.`,
+  ],
 };
 
 export class SynthesisEngine {
@@ -204,7 +165,8 @@ export class SynthesisEngine {
     let systemPrompt = resolvePrompt(settings.prompts?.synthesis, DEFAULT_PROMPTS.synthesis);
     let preferredLength = '';
     if (profile) {
-      systemPrompt += `\n\nUse this difficulty profile in place of any earlier guidance on length, vocabulary, or syntax: ${profile.instruction} Apply it to the surrounding sentence while retaining the required target.`;
+      const [minWords, maxWords] = profile.words;
+      systemPrompt += `\n\nFor the selected ${profile.label} difficulty, replace earlier length and language guidance with these rules: ${profile.language} Use ${minWords}–${maxWords} words total. Count the words before returning JSON. Always retain the required target in its ordinary contextual meaning, even when the target itself is above the selected level.`;
     } else {
       const avgWords = corpus.length > 0
         ? Math.round(corpus.reduce((sum, s) => sum + s.text.split(/\s+/).length, 0) / corpus.length)
@@ -257,7 +219,7 @@ export class SynthesisEngine {
       }
     } catch (err: any) {
       console.warn('[Synthesis] LLM generation failed, using varied fallback:', err?.message);
-      const templates = profile?.fallback(target.text) ?? [
+      const templates = config.difficulty !== 'adaptive' ? FALLBACK_SENTENCES[config.difficulty](target.text) : [
         `I honestly didn't expect ${target.text} to come up during today's meeting.`,
         `Could you explain ${target.text} again before we wrap up this section?`,
         `People rarely notice ${target.text} until the deadline is right around the corner.`,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check, Monitor } from 'lucide-react';
+import { X, RefreshCw, Volume2, Keyboard, Cpu, RotateCcw, Power, FileText, Check, Monitor, FlaskConical } from 'lucide-react';
 import { DEFAULT_ZOOM_PERCENT, DISPLAY_ZOOM_OPTIONS } from '../../electron/displayZoom';
 import {
   AppSettings,
@@ -15,7 +15,7 @@ import { soundEngine } from '../utils/sound';
 import { KokoroGpuNotice, KokoroInstallOptions } from './KokoroInstallOptions';
 import { VoiceControls } from './VoiceControls';
 
-export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio' | 'display';
+export type SettingsSection = 'llm' | 'prompts' | 'keybindings' | 'audio' | 'display' | 'experimental';
 
 interface SettingsModalProps {
   open: boolean;
@@ -72,12 +72,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activePromptKey, setActivePromptKey] = useState<PromptKey>('readingGenerate');
   const [promptDraft, setPromptDraft] = useState<string>(settings.prompts.readingGenerate);
   const [promptSaved, setPromptSaved] = useState(false);
+  const [dictionarySaving, setDictionarySaving] = useState(false);
+  const [dictionarySaveError, setDictionarySaveError] = useState(false);
   const [kokoroStatus, setKokoroStatus] = useState<KokoroStatus | null>(null);
   const [showKokoroReinstall, setShowKokoroReinstall] = useState(false);
   const kokoroInstallPendingRef = useRef(false);
   const tts = settings.tts;
   const pendingTtsUpdates = useRef(0);
   const latestTts = useRef(tts);
+  const dictionaryEnabled = settings.experimental.dictionaryLookup;
+
+  const toggleDictionary = async () => {
+    setDictionarySaving(true);
+    setDictionarySaveError(false);
+    try {
+      await onUpdate({ experimental: { dictionaryLookup: !dictionaryEnabled } });
+    } catch {
+      setDictionarySaveError(true);
+    } finally {
+      setDictionarySaving(false);
+    }
+  };
 
   useEffect(() => {
     if (pendingTtsUpdates.current === 0) latestTts.current = tts;
@@ -244,6 +259,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       id: 'display',
       label: '界面',
       icon: <Monitor className={`w-4 h-4 ${section === 'display' ? 'text-emerald-400' : 'text-zinc-500'}`} />,
+    },
+    {
+      id: 'experimental',
+      label: '实验性功能',
+      icon: <FlaskConical className={`w-4 h-4 ${section === 'experimental' ? 'text-emerald-400' : 'text-zinc-500'}`} />,
     },
   ];
   const activeNav = navItems.find((item) => item.id === section) || navItems[0];
@@ -707,6 +727,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   恢复 100%
                 </button>
               </div>
+            </div>
+          )}
+
+          {section === 'experimental' && (
+            <div className="rounded-lg border border-white/[0.07] bg-[#0D0E11] p-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h4 id="dictionary-setting" className="text-[13px] font-medium text-zinc-200">字幕与强化库查词</h4>
+                  <p id="dictionary-setting-help" className="mt-1 text-xs leading-relaxed text-zinc-400">
+                    点击实战实时字幕或强化库中的单词，在线查询有道词典。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={dictionaryEnabled}
+                  aria-labelledby="dictionary-setting"
+                  aria-describedby="dictionary-setting-help"
+                  disabled={dictionarySaving}
+                  onClick={() => void toggleDictionary()}
+                  className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full border transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:cursor-wait ${dictionaryEnabled ? 'border-emerald-500/40 bg-emerald-500/25' : 'border-white/[0.1] bg-white/[0.06]'}`}
+                >
+                  <span className={`absolute left-0.5 top-0.5 size-3.5 rounded-full transition-transform ${dictionaryEnabled ? 'translate-x-4 bg-emerald-300' : 'bg-zinc-500'}`} />
+                </button>
+              </div>
+              {dictionarySaveError && <p role="alert" className="mt-3 text-xs text-amber-300">查词设置未能保存，请重试。</p>}
             </div>
           )}
 

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
 import { DEFAULT_PROMPTS } from './llm/prompts';
-import { AppSettings, PromptKey } from './types';
+import { AppSettings, AppSettingsPatch, DIFFICULTY_LEVELS, DifficultyPreferences, PromptKey } from './types';
 import { type VoiceSettings } from './tts/voiceSettings';
 import { DEFAULT_ZOOM_PERCENT, normalizeZoomPercent } from './displayZoom';
 
@@ -75,7 +75,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
     volume: 0.45,
   },
   display: { zoomPercent: DEFAULT_ZOOM_PERCENT },
+  difficulties: { reading: 'b1_b2', exam: 'b1_b2', synthesis: 'adaptive' },
+  experimental: { dictionaryLookup: false },
 };
+
+function normalizeDifficulties(difficulties: DifficultyPreferences): DifficultyPreferences {
+  const defaults = DEFAULT_SETTINGS.difficulties;
+  const { reading, exam, synthesis } = difficulties;
+  return {
+    reading: DIFFICULTY_LEVELS.includes(reading) ? reading : defaults.reading,
+    exam: DIFFICULTY_LEVELS.includes(exam) ? exam : defaults.exam,
+    synthesis: synthesis === 'adaptive' || DIFFICULTY_LEVELS.includes(synthesis) ? synthesis : defaults.synthesis,
+  };
+}
 
 function deepMerge<T extends Record<string, any>>(base: T, override: any): T {
   const result: any = { ...base };
@@ -114,6 +126,8 @@ export class SettingsStore {
         const parsed = JSON.parse(raw);
         const merged = deepMerge(DEFAULT_SETTINGS, parsed);
         merged.display = { zoomPercent: normalizeZoomPercent(merged.display.zoomPercent) };
+        merged.difficulties = normalizeDifficulties(merged.difficulties);
+        merged.experimental = { dictionaryLookup: merged.experimental.dictionaryLookup === true };
         let needsSave = false;
         const extraFlags: Record<string, unknown> = {};
         if (parsed._v3ExamQuizMigrated) extraFlags._v3ExamQuizMigrated = true;
@@ -169,18 +183,27 @@ export class SettingsStore {
     return structuredClone(this.cache);
   }
 
-  update(patch: Partial<AppSettings>): AppSettings {
-    this.cache = deepMerge(this.cache, patch);
+  update(patch: AppSettingsPatch): AppSettings {
+    const updated = deepMerge(this.cache, patch);
+    if (patch.difficulties) {
+      updated.difficulties = normalizeDifficulties(updated.difficulties);
+    }
     if (patch.display) {
-      this.cache.display.zoomPercent = normalizeZoomPercent(this.cache.display.zoomPercent);
+      updated.display.zoomPercent = normalizeZoomPercent(updated.display.zoomPercent);
+    }
+    if (patch.experimental) {
+      updated.experimental = { dictionaryLookup: updated.experimental.dictionaryLookup === true };
     }
     try {
       const tmp = `${this.filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.cache, null, 2), 'utf-8');
+      fs.writeFileSync(tmp, JSON.stringify(updated, null, 2), 'utf-8');
       fs.renameSync(tmp, this.filePath);
     } catch (err) {
       console.error('[Settings] Failed to save settings.json:', err);
+      if (patch.difficulties) throw new Error('难度未能保存，请检查应用数据目录的写入权限。');
+      if (patch.experimental) throw new Error('实验性功能设置未能保存。');
     }
+    this.cache = updated;
     return this.get();
   }
 

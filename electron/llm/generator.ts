@@ -7,39 +7,13 @@ import {
   PromptSettings,
   WeaknessItem,
 } from '../types';
+import { countEnglishWords, DIFFICULTY_PROFILES } from './difficulty';
 import { DEFAULT_PROMPTS, resolvePrompt } from './prompts';
 import { callLLMJson } from './provider';
 
-const DIFFICULTY_DESC: Record<MaterialGenerateRequest['difficulty'], string> = {
-  a1:
-    'CEFR A1 (Beginner: strictly top-500 basic words, single simple clause in present/past simple, ZERO idioms or subordinate clauses, 5–8 words/sentence, literal direct questions)',
-  a1_a2:
-    'CEFR A1–A2 (Elementary foundation: top-1000 high-frequency words, simple direct sentences with at most one basic and/but/because clause, no tricky distractors, 7–11 words/sentence)',
-  a2:
-    'CEFR A2 (Upper-elementary: ~1500-word range, everyday routines and simple plans, basic time/place connectors like when/before/so, light obvious distractors, 9–13 words/sentence)',
-  a2_b1:
-    'CEFR A2–B1 (Pre-intermediate bridge: ~2200-word range, familiar school/daily exchanges, simple phrasal verbs, occasional time/price/plan change distractors, 10–15 words/sentence)',
-  b1:
-    'CEFR B1 (Intermediate / Standard High School ~3500-word range: everyday & campus phrasing, common phrasal verbs, clear time/number/place details and one straightforward distractor, 11–16 words/sentence)',
-  b1_b2:
-    'CEFR B1–B2 (Chinese Gaokao standard: ~4000-word range, natural spoken rhythm, realistic plan changes, paraphrased answers, phrasal verbs, 12–18 words/sentence)',
-  b2:
-    'CEFR B2 (Upper-intermediate / Gaokao advanced: ~5500-word range, implicit speaker attitude, secondary word meanings, conditionals/participles/passive clauses, multi-step distractors, 14–22 words/sentence)',
-  b2_c1:
-    'CEFR B2–C1 (Pre-advanced / CET-6 & IELTS 6.5–7.0: ~7000-word range, faster natural pacing, hedging, idiomatic collocations, nuanced speaker stance and inference questions, 15–24 words/sentence)',
-  c1:
-    'CEFR C1 (Advanced / IELTS 7.5–8.0 & TOEFL: 8500+ word range, abstract/academic/workplace topics, inversion/concessive/cleft clauses, understated irony, subtle paraphrased distractors, 17–26 words/sentence)',
-  c1_c2:
-    'CEFR C1–C2 (Near-native proficiency: 10000+ word range, dense information flow, rapid topic pivots, sophisticated lexical nuance, implicit pragmatic subtext, 18–28 words/sentence)',
-  c2:
-    'CEFR C2 (Mastery: 12000+ word range, unadapted educated native discourse, complex nested clauses, rhetorical understatement, cultural/academic nuance, razor-sharp inference questions, 20–30 words/sentence)',
-  nether:
-    'NETHER (Extreme Native Hell Mode — maximum difficulty: unrestricted native vocabulary, rapid unsimplified speech patterns, dense colloquialisms/slang/cultural idioms, nested multi-clause modifiers, litotes/double-negatives/sarcasm, domain-specific jargon, and ultra-subtle distractors, 22–34+ words/sentence)',
-};
-
 const STYLE_DESC: Record<MaterialGenerateRequest['style'], string> = {
   sentences:
-    'High-school exam standalone listening sentences (one sentence per line, no speaker prefixes)',
+    'Standalone listening sentences (one sentence per line, no speaker prefixes)',
   dialogue:
     'Gaokao Text 1–5 short dialogue style (2–3 crisp alternating "W: " and "M: " turns per section; 1 question per section)',
   long_dialogue:
@@ -251,7 +225,8 @@ export async function generateExamQuestionsWithLLM(
     .join('\n\n');
 
   const userPrompt = [
-    difficulty ? `Target difficulty: ${DIFFICULTY_DESC[difficulty]}` : '',
+    difficulty ? `Question difficulty ${DIFFICULTY_PROFILES[difficulty].label}: ${DIFFICULTY_PROFILES[difficulty].questions}` : '',
+    'Use the script as given. Apply the difficulty to what the listener must understand, the wording of stems and options, and the plausibility of distractors. Keep every answer grounded in the script. Use a simpler question if the script has insufficient evidence for a harder inference.',
     `Total sections: ${sections.length}`,
     '',
     numberedScript,
@@ -322,6 +297,12 @@ export async function generateMaterialWithLLM(
   const topic = (req.topic || '').trim();
   const count = Math.max(1, Math.min(req.mode === 'reading' ? 20 : 10, Math.floor(req.count) || 6));
   const includeQuestions = req.mode === 'exam' && req.includeQuestions !== false;
+  const profile = DIFFICULTY_PROFILES[req.difficulty];
+  const [minWords, maxWords] = profile.words;
+  const standaloneReading = req.mode === 'reading' && req.style === 'sentences';
+  const wordLimit = standaloneReading
+    ? `Each line must contain one sentence of ${minWords}–${maxWords} words. Count the words in each line before returning JSON.`
+    : `Aim for ${minWords}–${maxWords} words per complete sentence. Keep every complete sentence at or below ${maxWords} words. Brief, natural dialogue replies may be shorter.`;
 
   const pickedWeaknesses = req.includeWeaknesses
     ? [...weaknesses]
@@ -344,14 +325,22 @@ export async function generateMaterialWithLLM(
         ? 'Scenario Diversity: Every section MUST cover a distinct, mature scenario fitting the advanced tier (e.g. workplace negotiation, academic seminar, podcast interview, policy/tech debate, legal/financial briefing, cultural critique). Do NOT repeat topics.'
         : 'Scenario Diversity: Every section MUST cover a completely different realistic everyday/campus scenario (e.g. daily plans, campus life, travel/transport, shopping/dining, booking/services, health/lifestyle, arts/culture, science/nature). Do NOT repeat topics.'
       : 'Scenario Diversity: Vary scenarios naturally across lines to match the requested difficulty tier.',
-    `Difficulty: ${DIFFICULTY_DESC[req.difficulty]}`,
-    `Style: ${STYLE_DESC[req.style]}`,
+    `Audio language at ${profile.label}: ${profile.language}`,
+    wordLimit,
+    req.mode === 'exam' && req.style === 'dialogue'
+      ? `Keep each short-dialogue turn to at most ${maxWords} words total, excluding the speaker label.`
+      : '',
+    req.mode === 'reading'
+      ? req.style === 'dialogue'
+        ? 'Style: Natural short conversation. Put one W: or M: turn on each line and alternate speakers.'
+        : 'Style: Independent sentences written to be heard. Use no speaker labels.'
+      : `Style: ${STYLE_DESC[req.style]}. Use the selected difficulty for the language and questions throughout.`,
     req.mode === 'reading'
       ? `Target count: exactly ${count} lines.`
       : `Target count: exactly ${count} sections.`,
     req.mode === 'exam'
       ? includeQuestions
-        ? 'Questions: YES — generate authentic Gaokao 3-option (A/B/C) multiple-choice questions with Chinese explanations and verbatim English evidence for every section.'
+        ? `Questions at ${profile.label}: ${profile.questions} Use the requested exam format with three options, Chinese explanations and verbatim English evidence for every section.`
         : 'Questions: NO — Do NOT generate questions (leave "questions": [] for every section).'
       : '',
     pickedWeaknesses.length > 0
@@ -364,7 +353,7 @@ export async function generateMaterialWithLLM(
     .filter(Boolean)
     .join('\n');
 
-  const resp = await callLLMJson<{
+  const generate = (reminder = '') => callLLMJson<{
     lines?: string[];
     content?: string;
     text?: string;
@@ -374,24 +363,44 @@ export async function generateMaterialWithLLM(
     llmSettings,
     [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
+      { role: 'user', content: reminder ? `${userPrompt}\n${reminder}` : userPrompt },
     ],
     { temperature: 0.72, timeoutMs: includeQuestions ? 180000 : 120000 }
   );
+  const resp = await generate();
 
   if (req.mode === 'reading') {
     const allowSpeaker = req.style === 'dialogue';
-    const rawLines = Array.isArray(resp?.lines)
-      ? resp.lines.map((l) => String(l ?? ''))
-      : typeof resp?.content === 'string'
-      ? resp.content.split(/\r?\n/)
-      : typeof resp?.text === 'string'
-      ? resp.text.split(/\r?\n/)
-      : [];
+    const getReadingLines = (response: typeof resp): string[] => {
+      const rawLines = Array.isArray(response?.lines)
+        ? response.lines
+        : typeof response?.content === 'string'
+          ? response.content.split(/\r?\n/)
+          : typeof response?.text === 'string'
+            ? response.text.split(/\r?\n/)
+            : [];
+      return rawLines.map((line) => cleanReadingLine(String(line ?? ''), allowSpeaker)).filter(Boolean);
+    };
 
-    const cleanedLines = rawLines
-      .map((l) => cleanReadingLine(l, allowSpeaker))
-      .filter((l) => l.length > 0);
+    let cleanedLines = getReadingLines(resp);
+    if (standaloneReading && Array.isArray(resp?.lines) && cleanedLines.length > 0 && !req.extraInstruction?.trim()) {
+      const wordsOutsideRange = (lines: string[]) => lines.reduce((total, line) => {
+        const words = countEnglishWords(line);
+        return total + Math.max(0, minWords - words, words - maxWords);
+      }, 0);
+      const initialDeviation = wordsOutsideRange(cleanedLines);
+      if (initialDeviation > 0) {
+        try {
+          const retry = await generate(`Check each draft sentence by counting its words. Shorten or expand it as needed to fit ${minWords}–${maxWords} words. Return all ${count} lines in JSON after checking each one.`);
+          const retryLines = getReadingLines(retry);
+          if (retryLines.length === count && wordsOutsideRange(retryLines) < initialDeviation) {
+            cleanedLines = retryLines;
+          }
+        } catch (err) {
+          console.warn('[Generator] Difficulty retry failed:', err);
+        }
+      }
+    }
 
     if (cleanedLines.length === 0) {
       throw new Error('模型未返回有效句子，请检查模型状态或提示词格式');

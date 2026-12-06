@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, ArrowRight, Check } from 'lucide-react';
 import { BankDrawer } from './components/BankDrawer';
+import { DictionaryLookup } from './components/DictionaryLookup';
 import { ExamMode } from './components/ExamMode';
 import { PracticeStage } from './components/PracticeStage';
 import { ReadingIntake } from './components/ReadingIntake';
 import { SettingsModal, SettingsSection } from './components/SettingsModal';
 import { SynthesisLaunchOptions, SynthesisStart } from './components/SynthesisStart';
 import { AppMode, TopBar } from './components/TopBar';
-import { AppSettings, DrillItem, PromptKey, RandomVoiceConfig, SynthesisSessionConfig, WeaknessItem } from './types';
+import { AppSettings, DifficultyPreferences, DrillItem, PromptKey, RandomVoiceConfig, SynthesisSessionConfig, WeaknessItem } from './types';
 import { formatKeyCode, matchesKeyBinding } from './utils/keymatch';
 import { soundEngine } from './utils/sound';
 import { getVoiceForSpeaker } from './utils/tts';
@@ -28,11 +29,14 @@ function parseReadingLine(raw: string): { speaker: 'W' | 'M' | 'default'; spoken
 export function App() {
   const [mode, setMode] = useState<AppMode>('reading');
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [difficulties, setDifficulties] = useState<DifficultyPreferences | null>(null);
+  const [difficultySaveError, setDifficultySaveError] = useState<AppMode | null>(null);
   const [weaknesses, setWeaknesses] = useState<WeaknessItem[]>([]);
   const [ollamaOnline, setOllamaOnline] = useState<boolean | null>(null);
 
   const [bankOpen, setBankOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dictionaryWord, setDictionaryWord] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('llm');
 
   const openSettingsAt = (sec: SettingsSection = 'llm') => {
@@ -81,6 +85,7 @@ export function App() {
     (async () => {
       const s = await window.echoAPI.settings.get();
       setSettings(s);
+      setDifficulties(s.difficulties);
       setSynthesisOptions((prev) => ({
         ...prev,
         randomVoiceEnabled: s.tts.synthesisRandomVoice?.enabled ?? false,
@@ -103,6 +108,18 @@ export function App() {
       const res = await window.echoAPI.llm.listOllamaModels(updated.llm.ollamaBaseUrl);
       setOllamaOnline(res.online);
     }
+  };
+
+  const handleDifficultyChange = <Mode extends AppMode,>(mode: Mode, difficulty: DifficultyPreferences[Mode]) => {
+    const patch = { [mode]: difficulty };
+    setDifficulties((current) => current && { ...current, ...patch });
+    void window.echoAPI.settings.update({ difficulties: patch }).then(
+      () => setDifficultySaveError((failedMode) => failedMode === mode ? null : failedMode),
+      (error) => {
+        setDifficultySaveError(mode);
+        console.error('[Settings] Failed to save difficulty:', error);
+      }
+    );
   };
 
   const handleResetKeybindings = async () => {
@@ -357,7 +374,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [settings, mode, readingFinished, bankOpen, settingsOpen, handleReturnLastReading]);
 
-  if (!settings) {
+  if (!settings || !difficulties) {
     return (
       <div className="h-full w-full flex items-center justify-center bg-[#0D0E11] text-zinc-500">
         <Loader2 className="w-5 h-5 animate-spin" />
@@ -366,6 +383,8 @@ export function App() {
   }
 
   const currentReadingItem = readingQueue[readingIndex];
+  const onDictionaryLookup = settings.experimental.dictionaryLookup ? setDictionaryWord : undefined;
+  const isModalOpen = bankOpen || settingsOpen || dictionaryWord !== null;
   const isReadingActive = mode === 'reading' && readingTotal > 0 && !readingFinished;
   const isSynthesisFiniteActive =
     mode === 'synthesis' &&
@@ -394,6 +413,12 @@ export function App() {
         readingProgress={topProgress}
         ollamaOnline={settings.llm.provider === 'ollama' ? ollamaOnline : null}
       />
+
+      {difficultySaveError && (
+        <p role="alert" className="shrink-0 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+          {difficultySaveError === 'reading' ? '读句' : difficultySaveError === 'exam' ? '实战' : '造句'}难度未能保存，请重新选择后再退出应用。
+        </p>
+      )}
 
       {/* Main Content: Keep-Alive containers so switching tabs NEVER loses Exam/Reading/Synthesis state */}
       <div className={mode === 'reading' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
@@ -445,6 +470,8 @@ export function App() {
           </div>
         ) : readingTotal === 0 || readingLoading ? (
           <ReadingIntake
+            difficulty={difficulties.reading}
+            onDifficultyChange={(difficulty) => handleDifficultyChange('reading', difficulty)}
             rawText={readingRawText}
             onRawTextChange={setReadingRawText}
             onStart={handleStartReading}
@@ -459,7 +486,7 @@ export function App() {
             ttsSettings={settings.tts}
             keybindings={settings.keybindings}
             isActive={mode === 'reading'}
-            isModalOpen={bankOpen || settingsOpen}
+            isModalOpen={isModalOpen}
             onSubmit={handleReadingSubmit}
             onPrevSentence={() => setReadingIndex((i) => Math.max(0, i - 1))}
             canGoPrev={readingIndex > 0}
@@ -481,10 +508,13 @@ export function App() {
 
       <div className={mode === 'exam' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
         <ExamMode
+          difficulty={difficulties.exam}
+          onDifficultyChange={(difficulty) => handleDifficultyChange('exam', difficulty)}
           ttsSettings={settings.tts}
           keybindings={settings.keybindings}
           isActive={mode === 'exam'}
-          isModalOpen={bankOpen || settingsOpen}
+          isModalOpen={isModalOpen}
+          onDictionaryLookup={onDictionaryLookup}
           weaknessCount={weaknesses.length}
           resetSignal={examResetSignal}
           onOpenPromptSettings={() => openSettingsAt('prompts')}
@@ -495,6 +525,8 @@ export function App() {
       <div className={mode === 'synthesis' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
         {!synthesisActive ? (
           <SynthesisStart
+            difficulty={difficulties.synthesis}
+            onDifficultyChange={(difficulty) => handleDifficultyChange('synthesis', difficulty)}
             weaknessCount={weaknesses.length}
             ttsSettings={settings.tts}
             initialOptions={synthesisOptions}
@@ -567,7 +599,7 @@ export function App() {
             ttsSettings={settings.tts}
             keybindings={settings.keybindings}
             isActive={mode === 'synthesis'}
-            isModalOpen={bankOpen || settingsOpen}
+            isModalOpen={isModalOpen}
             onSubmit={handleSynthesisSubmit}
             onExitReading={handleExitSynthesis}
             exitLabel="返回配置"
@@ -580,6 +612,7 @@ export function App() {
         open={bankOpen}
         onClose={() => setBankOpen(false)}
         weaknesses={weaknesses}
+        onDictionaryLookup={onDictionaryLookup}
         onDeleteWeakness={async (norm) => {
           await window.echoAPI.db.deleteWeakness(norm);
           void refreshData();
@@ -596,6 +629,10 @@ export function App() {
         onResetPrompts={handleResetPrompts}
         onOllamaStatusChange={setOllamaOnline}
       />
+
+      {dictionaryWord !== null && (
+        <DictionaryLookup key={dictionaryWord} word={dictionaryWord} onClose={() => setDictionaryWord(null)} />
+      )}
     </div>
   );
 }

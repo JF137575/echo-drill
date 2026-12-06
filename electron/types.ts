@@ -81,19 +81,11 @@ export interface ExamQuestion {
   evidence?: string;
 }
 
-export type DifficultyLevel =
-  | 'a1'
-  | 'a1_a2'
-  | 'a2'
-  | 'a2_b1'
-  | 'b1'
-  | 'b1_b2'
-  | 'b2'
-  | 'b2_c1'
-  | 'c1'
-  | 'c1_c2'
-  | 'c2'
-  | 'nether';
+export const DIFFICULTY_LEVELS = [
+  'a1', 'a1_a2', 'a2', 'a2_b1', 'b1', 'b1_b2', 'b2', 'b2_c1', 'c1', 'c1_c2', 'c2', 'nether',
+] as const;
+
+export type DifficultyLevel = (typeof DIFFICULTY_LEVELS)[number];
 
 export interface MaterialGenerateRequest {
   mode: 'reading' | 'exam';
@@ -154,9 +146,27 @@ export interface AppSettings {
   keybindings: KeyBindings;
   sound: SoundSettings;
   display: { zoomPercent: number };
+  difficulties: DifficultyPreferences;
+  experimental: { dictionaryLookup: boolean };
 }
 
-export type SynthesisDifficulty = 'adaptive' | MaterialGenerateRequest['difficulty'];
+export type DictionaryLookupResult =
+  | { status: 'found'; word: string; uk: string; us: string; meanings: string[] }
+  | { status: 'not_found' | 'unavailable' | 'invalid' | 'disabled' };
+
+export type DictionaryAccent = 'uk' | 'us';
+
+export type SynthesisDifficulty = 'adaptive' | DifficultyLevel;
+
+export interface DifficultyPreferences {
+  reading: DifficultyLevel;
+  exam: DifficultyLevel;
+  synthesis: SynthesisDifficulty;
+}
+
+export type AppSettingsPatch = Omit<Partial<AppSettings>, 'difficulties'> & {
+  difficulties?: Partial<DifficultyPreferences>;
+};
 
 export interface SynthesisSessionConfig {
   randomVoiceEnabled: boolean;

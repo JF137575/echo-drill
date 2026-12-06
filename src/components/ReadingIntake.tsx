@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowRight, FilePlus2 } from 'lucide-react';
+import type { DifficultyLevel } from '../types';
 import { MaterialGeneratorModal } from './MaterialGeneratorModal';
 
 interface ReadingIntakeProps {
+  difficulty: DifficultyLevel;
+  onDifficultyChange: (difficulty: DifficultyLevel) => void;
   rawText: string;
   onRawTextChange: (val: string) => void;
   onStart: (sentences: string[]) => void;
@@ -20,6 +23,8 @@ const SAMPLE_SENTENCES = [
 ].join('\n');
 
 export const ReadingIntake: React.FC<ReadingIntakeProps> = ({
+  difficulty,
+  onDifficultyChange,
   rawText,
   onRawTextChange,
   onStart,
@@ -110,6 +115,8 @@ export const ReadingIntake: React.FC<ReadingIntakeProps> = ({
       <MaterialGeneratorModal
         open={generatorOpen}
         mode="reading"
+        difficulty={difficulty}
+        onDifficultyChange={onDifficultyChange}
         weaknessCount={weaknessCount}
         onClose={() => setGeneratorOpen(false)}
         onGenerated={(text) => setRawText(text)}

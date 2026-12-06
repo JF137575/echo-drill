@@ -1,7 +1,8 @@
 import type { TTSProviderName, VoiceSelection, VoiceSettings } from '../../electron/tts/voiceSettings';
-import type { SynthesisSessionConfig } from '../../electron/types';
+import type { AppSettingsPatch, DictionaryAccent, DictionaryLookupResult, DifficultyLevel, DifficultyPreferences, SynthesisSessionConfig } from '../../electron/types';
+export type { DictionaryAccent, DictionaryLookupResult } from '../../electron/types';
 export type { TTSProviderName, VoiceSelection, VoiceRole } from '../../electron/tts/voiceSettings';
-export type { SynthesisDifficulty, SynthesisSessionConfig } from '../../electron/types';
+export type { DifficultyLevel, DifficultyPreferences, SynthesisDifficulty, SynthesisSessionConfig } from '../../electron/types';
 
 export type UnitType = 'word' | 'phrase';
 
@@ -83,20 +84,6 @@ export interface ExamQuestion {
   evidence?: string;
 }
 
-export type DifficultyLevel =
-  | 'a1'
-  | 'a1_a2'
-  | 'a2'
-  | 'a2_b1'
-  | 'b1'
-  | 'b1_b2'
-  | 'b2'
-  | 'b2_c1'
-  | 'c1'
-  | 'c1_c2'
-  | 'c2'
-  | 'nether';
-
 export interface MaterialGenerateRequest {
   mode: 'reading' | 'exam';
   topic?: string;
@@ -156,6 +143,8 @@ export interface AppSettings {
   keybindings: KeyBindings;
   sound: SoundSettings;
   display: { zoomPercent: number };
+  difficulties: DifficultyPreferences;
+  experimental: { dictionaryLookup: boolean };
 }
 
 export interface TTSVoiceOption extends VoiceSelection {
@@ -205,9 +194,13 @@ export interface EchoAPI {
   };
   settings: {
     get: () => Promise<AppSettings>;
-    update: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+    update: (patch: AppSettingsPatch) => Promise<AppSettings>;
     resetKeybindings: () => Promise<AppSettings>;
     resetPrompts: (key?: PromptKey) => Promise<AppSettings>;
+  };
+  dictionary: {
+    lookup: (word: string) => Promise<DictionaryLookupResult>;
+    pronounce: (word: string, accent: DictionaryAccent) => Promise<string | null>;
   };
   llm: {
     listOllamaModels: (baseUrl?: string) => Promise<{
@@ -228,7 +221,7 @@ export interface EchoAPI {
       error?: string;
     }>;
     generateMaterial: (req: MaterialGenerateRequest) => Promise<MaterialGenerateResult>;
-    generateExamQuestions: (scriptText: string) => Promise<{ questions: ExamQuestion[] }>;
+    generateExamQuestions: (scriptText: string, difficulty?: DifficultyLevel) => Promise<{ questions: ExamQuestion[] }>;
   };
   tts: {
     listVoices: () => Promise<TTSVoiceOption[]>;

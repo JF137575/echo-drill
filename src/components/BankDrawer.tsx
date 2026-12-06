@@ -1,12 +1,14 @@
 import React from 'react';
 import { X, Trash2, Layers } from 'lucide-react';
 import { WeaknessItem } from '../types';
+import { DictionaryWords, type DictionaryLookupHandler } from './DictionaryLookup';
 
 interface BankDrawerProps {
   open: boolean;
   onClose: () => void;
   weaknesses: WeaknessItem[];
   onDeleteWeakness: (normalized: string) => void;
+  onDictionaryLookup?: DictionaryLookupHandler;
 }
 
 export const BankDrawer: React.FC<BankDrawerProps> = ({
@@ -14,6 +16,7 @@ export const BankDrawer: React.FC<BankDrawerProps> = ({
   onClose,
   weaknesses,
   onDeleteWeakness,
+  onDictionaryLookup,
 }) => {
   if (!open) return null;
 
@@ -61,7 +64,9 @@ export const BankDrawer: React.FC<BankDrawerProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[14.5px] font-medium text-zinc-100">{w.text}</span>
+                        <span className="text-[14.5px] font-medium text-zinc-100">
+                          <DictionaryWords text={w.text} onLookup={onDictionaryLookup} />
+                        </span>
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
                             w.unit_type === 'phrase'

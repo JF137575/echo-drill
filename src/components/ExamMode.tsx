@@ -17,7 +17,7 @@ import {
   ListChecks,
   Subtitles,
 } from 'lucide-react';
-import { ExamQuestion, KeyBindings, RandomVoiceConfig, TTSSettings, TTSVoiceOption } from '../types';
+import { DifficultyLevel, ExamQuestion, KeyBindings, RandomVoiceConfig, TTSSettings, TTSVoiceOption } from '../types';
 import { formatKeyCode, formatPlaybackShortcut, matchesKeyBinding, matchesPlaybackShortcut } from '../utils/keymatch';
 import { soundEngine } from '../utils/sound';
 import { getVoiceForSpeaker, isVoiceEnabled, TTS_PROVIDER_LABELS, voiceKey } from '../utils/tts';
@@ -27,6 +27,7 @@ import { ExamQuestionEditor } from './ExamQuestionEditor';
 import { formatExamQuestions, parseExamQuestionText } from '../utils/examQuestionText';
 import { AudioRhythmOrb } from './AudioRhythmOrb';
 import { LiveSubtitle } from './LiveSubtitle';
+import type { DictionaryLookupHandler } from './DictionaryLookup';
 
 export type SpeakerRole = 'W' | 'M' | 'default';
 
@@ -53,10 +54,13 @@ export type ExamPhase =
   | 'finished';
 
 interface ExamModeProps {
+  difficulty: DifficultyLevel;
+  onDifficultyChange: (difficulty: DifficultyLevel) => void;
   ttsSettings: TTSSettings;
   keybindings: KeyBindings;
   isActive: boolean;
   isModalOpen: boolean;
+  onDictionaryLookup?: DictionaryLookupHandler;
   weaknessCount: number;
   resetSignal?: number;
   onOpenPromptSettings: () => void;
@@ -161,10 +165,13 @@ export function parseExamScript(raw: string): ExamSection[] {
 }
 
 export const ExamMode: React.FC<ExamModeProps> = ({
+  difficulty,
+  onDifficultyChange,
   ttsSettings,
   keybindings,
   isActive,
   isModalOpen,
+  onDictionaryLookup,
   weaknessCount,
   resetSignal = 0,
   onOpenPromptSettings,
@@ -807,6 +814,11 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     }
   }, []);
 
+  const lookupSubtitleWord: DictionaryLookupHandler | undefined = onDictionaryLookup && ((word) => {
+    handlePauseAudio();
+    onDictionaryLookup(word);
+  });
+
   const handlePlaySection = useCallback(
     (targetIdx: number) => {
       if (!sections || sections.length === 0) return;
@@ -982,7 +994,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     setGeneratingQuestions(true);
     setQuestionGenError(null);
     try {
-      const res = await window.echoAPI.llm.generateExamQuestions(targetText);
+      const res = await window.echoAPI.llm.generateExamQuestions(targetText, difficulty);
       if (requestId !== questionRequestRef.current) return;
       if (!res.questions.length) throw new Error('没有生成可用的题目，请重试。');
       setQuestionText(formatExamQuestions(res.questions));
@@ -1059,6 +1071,8 @@ export const ExamMode: React.FC<ExamModeProps> = ({
     <MaterialGeneratorModal
       open={generatorOpen}
       mode="exam"
+      difficulty={difficulty}
+      onDifficultyChange={onDifficultyChange}
       weaknessCount={weaknessCount}
       onClose={() => setGeneratorOpen(false)}
       onGenerated={handleMaterialGenerated}
@@ -1435,6 +1449,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           audioRef={audioRef}
           showTranscript={showTranscript}
           isInputBlocked={!isActive || isAnyModalOpen}
+          onDictionaryLookup={lookupSubtitleWord}
           previewLineId={previewLineId}
           onToggleTranscript={() => setShowTranscript((v) => !v)}
           onTogglePlayPause={handleTogglePlayPause}
@@ -1719,6 +1734,7 @@ export const ExamMode: React.FC<ExamModeProps> = ({
           isPaused={isPaused}
           currentLine={currentLine}
           audioRef={audioRef}
+          onDictionaryLookup={lookupSubtitleWord}
         />
       </div>
 

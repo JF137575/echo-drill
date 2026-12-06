@@ -2,10 +2,13 @@ import React, { useState } from 'react';
 import { X, Loader2, ArrowRight, FileText } from 'lucide-react';
 import { ExamQuestion, MaterialGenerateRequest } from '../types';
 import { soundEngine } from '../utils/sound';
+import { DifficultyDrawer } from './DifficultyDrawer';
 
 interface MaterialGeneratorModalProps {
   open: boolean;
   mode: 'reading' | 'exam';
+  difficulty: MaterialGenerateRequest['difficulty'];
+  onDifficultyChange: (difficulty: MaterialGenerateRequest['difficulty']) => void;
   weaknessCount: number;
   onClose: () => void;
   onGenerated: (text: string, questions?: ExamQuestion[]) => void;
@@ -21,23 +24,20 @@ const TOPIC_PRESETS = [
   '科普文化',
 ];
 
-const DIFFICULTIES: Array<{
-  id: MaterialGenerateRequest['difficulty'];
-  cefr: string;
-}> = [
-  { id: 'a1', cefr: 'A1' },
-  { id: 'a1_a2', cefr: 'A1–A2' },
-  { id: 'a2', cefr: 'A2' },
-  { id: 'a2_b1', cefr: 'A2–B1' },
-  { id: 'b1', cefr: 'B1' },
-  { id: 'b1_b2', cefr: 'B1–B2' },
-  { id: 'b2', cefr: 'B2' },
-  { id: 'b2_c1', cefr: 'B2–C1' },
-  { id: 'c1', cefr: 'C1' },
-  { id: 'c1_c2', cefr: 'C1–C2' },
-  { id: 'c2', cefr: 'C2' },
-  { id: 'nether', cefr: 'Nether' },
-];
+const DIFFICULTIES: Record<MaterialGenerateRequest['difficulty'], string> = {
+  a1: 'A1',
+  a1_a2: 'A1–A2',
+  a2: 'A2',
+  a2_b1: 'A2–B1',
+  b1: 'B1',
+  b1_b2: 'B1–B2',
+  b2: 'B2',
+  b2_c1: 'B2–C1',
+  c1: 'C1',
+  c1_c2: 'C1–C2',
+  c2: 'C2',
+  nether: 'Nether',
+};
 
 const READING_STYLES: Array<{ id: MaterialGenerateRequest['style']; label: string }> = [
   { id: 'sentences', label: '单句精听' },
@@ -57,13 +57,14 @@ const EXAM_COUNTS = [2, 3, 5, 10];
 export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
   open,
   mode,
+  difficulty,
+  onDifficultyChange,
   weaknessCount,
   onClose,
   onGenerated,
   onOpenPromptSettings,
 }) => {
   const [topic, setTopic] = useState('');
-  const [difficulty, setDifficulty] = useState<MaterialGenerateRequest['difficulty']>('b1_b2');
   const [style, setStyle] = useState<MaterialGenerateRequest['style']>(
     mode === 'reading' ? 'sentences' : 'mixed'
   );
@@ -179,19 +180,19 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
           )}
 
           {/* Difficulty */}
-          <div>
-            <label className="block text-[12px] text-zinc-400 mb-2">难度</label>
-            <div className="grid grid-cols-4 gap-2">
-              {DIFFICULTIES.map((d) => {
-                const isNether = d.id === 'nether';
-                const selected = difficulty === d.id;
+          <DifficultyDrawer label="难度" selectedLabel={DIFFICULTIES[difficulty]}>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {(Object.keys(DIFFICULTIES) as MaterialGenerateRequest['difficulty'][]).map((level) => {
+                const isNether = level === 'nether';
+                const selected = difficulty === level;
                 return (
                   <button
-                    key={d.id}
+                    key={level}
                     type="button"
+                    aria-pressed={selected}
                     disabled={busy}
-                    onClick={() => setDifficulty(d.id)}
-                    className={`py-2 px-2 rounded-lg border text-center font-mono text-[12px] font-medium transition-colors cursor-pointer ${
+                    onClick={() => onDifficultyChange(level)}
+                    className={`py-2 px-2 rounded-lg border text-center font-mono text-[12px] font-medium transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-emerald-500/60 ${
                       selected
                         ? isNether
                           ? 'bg-rose-500/15 border-rose-500/45 text-rose-300'
@@ -201,12 +202,12 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
                         : 'bg-[#0D0E11] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    {d.cefr}
+                    {DIFFICULTIES[level]}
                   </button>
                 );
               })}
             </div>
-          </div>
+          </DifficultyDrawer>
 
           {/* Style + Count */}
           <div className="space-y-3.5">

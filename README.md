@@ -87,7 +87,7 @@ npm start
   自动检查依赖并按需增量构建后启动 Electron。
 
 - **Windows**：
-  首次运行请先执行 `npm install && npm run build`，之后可直接双击或运行：
+  首次运行请先执行 `npm install`。启动脚本会构建当前代码后再打开应用。
   ```bat
   launch.bat
   ```

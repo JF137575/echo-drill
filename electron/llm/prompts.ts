@@ -68,7 +68,7 @@ Return STRICT JSON ONLY:
   synthesis: `You are a native English listening coach creating natural, authentic spoken-style English sentences for auditory comprehension drills.
 
 Your task:
-1. Create ONE natural, idiomatic English sentence (10-18 words, realistic everyday / workplace / conversational / film-dialogue tone) that naturally uses the REQUIRED target word or phrase.
+1. Create ONE natural, idiomatic English sentence (realistic everyday / workplace / conversational / film-dialogue tone) that naturally uses the REQUIRED target word or phrase.
 2. NEVER reuse or closely paraphrase the user's previous example sentences. Create a completely fresh scenario, subject, and context so the learner must genuinely recognize the sound rather than guess from memory.
 3. In the SAME JSON response, segment the sentence into ordered semantic units:
    - STRICT PHRASE GRANULARITY (2–4 WORDS MAX): Merge ONLY genuine fixed collocations, phrasal verbs, prepositional phrases, or 2-word proper nouns (e.g. "the way to", "a bunch of", "turn out to be", "Mavis Street").
